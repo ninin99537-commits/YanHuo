@@ -47,6 +47,7 @@ function handleChatChanged() {
   invalidateWork();
   clearPendingRefresh();
   useDebugStore().clear();
+  useDebugStore().恢复();
   reloadAndSync().catch(error => console.error('[烟火] 切聊天重载失败:', error));
 }
 function refreshAfterFloorChange() {
@@ -128,6 +129,7 @@ $(() => {
   });
   let lastChatId: string | null = null;
   try { lastChatId = useHost().chat.currentChatId(); } catch { /* 等首次事件 */ }
+  useDebugStore().恢复();
   useHost().events.onChatChanged((new_chat_id: string) => {
     if (lastChatId !== new_chat_id) {
       lastChatId = new_chat_id;

@@ -46,6 +46,18 @@ function 读取输入窗口(anchor: number, recentCount: number, processed: numb
   return messages;
 }
 
+/** 生成紧凑输入指纹（双 32 位哈希 + 长度，约 30 字节），避免把数万字聊天原文存进每份快照的「处理签名」 */
+function 计算处理签名(原料: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < 原料.length; i++) {
+    const c = 原料.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + (i & 0xff)), 0x85ebca6b);
+  }
+  return `h1:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}:${原料.length}`;
+}
+
 export async function updateWorld(force = false): Promise<推进结果> {
   if (isUpdating) return { 状态: '跳过', 说明: '上一次推进尚未结束' };
   isUpdating = true;
@@ -95,7 +107,7 @@ export async function updateWorld(force = false): Promise<推进结果> {
     // 未闭合的 <recall> 降级处理：保留原文、跳过该层时钟判定并写入备注，不因第三方记忆插件或无关标签阻断整轮推进
     if (!input.latestReply.trim()) return { 状态: '跳过', 说明: '本轮过滤后没有完整有效正文' };
     inputOrigins = input.recent.map(row => 绑定楼层(row.message_id));
-    const fingerprint = JSON.stringify([origin.楼层, origin.分支, input.recent.map(row => [row.message_id, row.原文]), input.context, input.recall]);
+    const fingerprint = 计算处理签名(JSON.stringify([origin.楼层, origin.分支, input.recent.map(row => [row.message_id, row.原文]), input.context, input.recall]));
     if (!force && saved.处理到楼层 >= anchor && saved.处理签名 === fingerprint) return { 状态: '跳过', 说明: '这份聊天分支和完整正文已经处理，不重复推进' };
     const timeRows = force && saved.锚点楼层 === anchor ? input.recent.map(row => row.正文)
       : input.recent.filter(row => data.锚点楼层 < 0 || input.unprocessedIds.includes(row.message_id)).map(row => row.正文);

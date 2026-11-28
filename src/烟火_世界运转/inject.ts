@@ -157,7 +157,7 @@ export async function syncWorldbookEntry(data: WorldData, enabled: boolean, sett
     }
 
     const targetBook = wbName;
-    const result = await 串行写世界书(targetBook, async () => {
+    const result = await 串行写世界书(targetBook, async (): Promise<世界书同步结果> => {
       if (!仍属当前()) return { 状态: '待同步', 说明: '聊天、分支或世界修订已变化，本次旧投影未写入世界书' };
       const 摘要 = 构建公开摘要(data, settings);
       const content = 摘要.text;

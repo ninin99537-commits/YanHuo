@@ -127,10 +127,11 @@ export function 选注入事件(候选: readonly WorldEvent[], 条数: number, �
     .map(row => row.event);
 }
 
-/** 一条事件的注入文本: 字段与顺序来自 事件层.注入列; 带背景=false 时去掉「背景」。空字段不写。 */
+/** 一条事件的注入文本: 字段与顺序来自 事件层.注入列; 带背景=false 时去掉「背景」。空字段不写; 标题来路已标注同类渠道时不重复输出「渠道」行。 */
 function 事件文本(event: WorldEvent, 带背景: boolean, 标注 = ''): string {
+  const 渠道重复 = !!event.渠道 && 标注.endsWith(` · ${event.渠道}`);
   const 行 = (事件层.注入列 ?? [])
-    .filter(键 => 带背景 || 键 !== '背景')
+    .filter(键 => (带背景 || 键 !== '背景') && (!渠道重复 || 键 !== '渠道'))
     .map(键 => [注入标签[键] ?? 键, (event as unknown as Record<string, unknown>)[键]] as const)
     .filter(([, 值]) => !!值)
     .map(([标签, 值]) => `${标签}：${String(值)}`);
@@ -351,17 +352,29 @@ export interface 绿灯条目 {
 
 const 关键词占位词 = new Set(['未知', '不详', '不明', '无', '暂无', '待定', '无名', '佚名']);
 
-/** 从负责人/代表人物字符串（如"家主·林远山、副手·陈默"）里提取可读的关键词，过滤占位词 */
+/** 从负责人/代表人物字符串（如"家主·林远山"、"萨姆·奥特曼（Sam Altman）"）里提取可读的关键词，自动拆开括号内外并过滤占位词 */
 function 提取负责人关键词(负责人: string): string[] {
   const 词们: string[] = [];
+  const 加词 = (raw: string) => {
+    const 词 = raw.trim();
+    if (词.length >= 2 && !关键词占位词.has(词)) 词们.push(词);
+  };
   for (const 段 of String(负责人 ?? '').split(/[、,，/；;]+/)) {
     const 整 = 段.trim();
     if (!整 || 关键词占位词.has(整)) continue;
-    if (整.length >= 2) 词们.push(整);
-    const 尾 = 整.split(/[·・:：]/).pop()?.trim() ?? '';
-    if (尾.length >= 2 && 尾 !== 整 && !关键词占位词.has(尾)) 词们.push(尾);
+    const 去括号 = 整.replace(/[（(][^）)]*[）)]/g, '').trim();
+    if (去括号 && 去括号 !== 整) {
+      加词(去括号);
+      const 尾 = 去括号.split(/[·・:：]/).pop()?.trim() ?? '';
+      if (尾 && 尾 !== 去括号) 加词(尾);
+      for (const m of 整.matchAll(/[（(]([^）)]+)[）)]/g)) 加词(m[1]);
+    } else {
+      加词(整);
+      const 尾 = 整.split(/[·・:：]/).pop()?.trim() ?? '';
+      if (尾 && 尾 !== 整) 加词(尾);
+    }
   }
-  return 词们;
+  return Array.from(new Set(词们));
 }
 
 /**

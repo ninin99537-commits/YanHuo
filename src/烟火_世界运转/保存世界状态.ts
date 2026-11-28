@@ -671,7 +671,22 @@ export function writeStateSnapshot(data: WorldData, anchorFloor: number, process
       }
     }
     // 仅在索引已接受新版本后清理旧的完整快照；不裁任何内容字符串。
-    for (const removed of allFloors.filter(floor => !retained.includes(floor))) {
+    const retainedSet = new Set(retained);
+    const toRemove = new Set<number>(allFloors.filter(floor => !retainedSet.has(floor)));
+    // 酒馆/MVU 会在用户发消息时把上一楼的楼层变量继承到用户楼，导致未被快照索引追踪的楼层长期堆积旧副本；
+    // 顺手清掉当前锚点及以前不在保留窗口内的孤儿副本，防止聊天存档随楼层无限膨胀。
+    try {
+      const existing = useHost().chat.messages(`0-${anchorFloor}`);
+      for (const msg of existing) {
+        const fid = msg?.message_id;
+        if (typeof fid !== 'number' || retainedSet.has(fid) || toRemove.has(fid)) continue;
+        const fv = useHost().vars.get({ type: 'message', message_id: fid });
+        if (fv && Object.prototype.hasOwnProperty.call(fv, STORAGE_KEY)) toRemove.add(fid);
+      }
+    } catch {
+      // 宿主暂不支持全范围扫描时忽略，仍照常清理已知旧快照
+    }
+    for (const removed of toRemove) {
       try { useHost().vars.del(STORAGE_KEY, { type: 'message', message_id: removed }); }
       catch (error) { console.warn(`[烟火] 旧快照 #${removed} 暂未清理:`, error); }
     }

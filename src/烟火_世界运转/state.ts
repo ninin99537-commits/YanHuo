@@ -12,6 +12,7 @@ import {
   STORAGE_KEY,
   writeStateSnapshot,
 } from './保存世界状态';
+import { useHost } from './host';
 import type { WorldData } from './schema';
 
 // ---------------------------------------------------------------------------
@@ -98,11 +99,68 @@ function 空记录(): DebugLog {
   };
 }
 
+const DEBUG_LOG_PREFIX = 'yanhuo_debug_log_v1:';
+const DEBUG_LOG_INDEX = 'yanhuo_debug_log_v1:__index__';
+const DEBUG_LOG_MAX_CHATS = 8;
+
+function 当前日志聊天键(): string | null {
+  try {
+    const id = useHost().chat.currentChatId();
+    return id ? String(id) : null;
+  } catch {
+    return null;
+  }
+}
+
+function 写入本地调试日志(entry: DebugLog) {
+  const chatId = 当前日志聊天键();
+  if (!chatId || typeof localStorage === 'undefined') return;
+  const key = `${DEBUG_LOG_PREFIX}${chatId}`;
+  const 存 = (payload: DebugLog) => localStorage.setItem(key, JSON.stringify(payload));
+  try {
+    存(entry);
+  } catch {
+    // 浏览器配额紧张时自动裁短 request/尝试 再写，避免刷新后丢失摘要、响应与备注
+    try {
+      存({ ...entry, request: entry.request.slice(0, 12000), 尝试: (entry.尝试 ?? []).slice(-1) });
+    } catch {
+      return;
+    }
+  }
+  try {
+    const raw = localStorage.getItem(DEBUG_LOG_INDEX);
+    const list: string[] = raw ? JSON.parse(raw) : [];
+    const next = [...list.filter(item => item !== chatId), chatId];
+    while (next.length > DEBUG_LOG_MAX_CHATS) {
+      const evicted = next.shift();
+      if (evicted) localStorage.removeItem(`${DEBUG_LOG_PREFIX}${evicted}`);
+    }
+    localStorage.setItem(DEBUG_LOG_INDEX, JSON.stringify(next));
+  } catch {
+    // 索引维护失败不影响当前日志读写
+  }
+}
+
+function 读取本地调试日志(): DebugLog | null {
+  const chatId = 当前日志聊天键();
+  if (!chatId || typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(`${DEBUG_LOG_PREFIX}${chatId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return { ...空记录(), ...parsed };
+  } catch {
+    return null;
+  }
+}
+
 export const useDebugStore = defineStore('yanhuo-debug', () => {
   const log = ref<DebugLog | null>(null);
   /** 同一轮里各步补记(合并) */
   function record(partial: Partial<DebugLog>) {
     log.value = { ...空记录(), ...(log.value ?? {}), ...partial, time: partial.time ?? Date.now() };
+    写入本地调试日志(log.value);
   }
   /**
    * 新一轮开始: **不与上一轮合并**。
@@ -113,11 +171,15 @@ export const useDebugStore = defineStore('yanhuo-debug', () => {
    */
   function 开始新记录(partial: Partial<DebugLog>) {
     log.value = { ...空记录(), ...partial, time: partial.time ?? Date.now() };
+    写入本地调试日志(log.value);
+  }
+  function 恢复() {
+    log.value = 读取本地调试日志();
   }
   function clear() {
     log.value = null;
   }
-  return { log, record, 开始新记录, clear };
+  return { log, record, 开始新记录, 恢复, clear };
 });
 
 /** 捕获烟火脚本自身的 console 输出, 让日志页可见(不再只进控制台) */

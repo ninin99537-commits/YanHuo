@@ -676,6 +676,7 @@ export function writeStateSnapshot(data: WorldData, anchorFloor: number, process
       catch (error) { console.warn(`[烟火] 旧快照 #${removed} 暂未清理:`, error); }
     }
     console.info(`[烟火] 快照写入楼层 #${anchorFloor} (事件=${payload.事件.length}件, 组织=${Object.keys(payload.组织).length}个, 保留${retained.length}/${limit}份)`);
+    useHost().events?.emit?.('yanhuo:updated', { floor: anchorFloor });
     return true;
   } catch (error) {
     console.error('[烟火] 快照未提交:', error);

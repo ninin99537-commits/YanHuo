@@ -73,10 +73,15 @@ async function runLatest() {
 async function handleMessageReceived(message_id: number) {
   const settings = getSettings();
   if (!settings.启用运转 || !settings.运转.自动更新) return;
-  if (busy) { pendingLatest = true; return; }
+  // 楼层 #0 是角色卡开场白：进入新聊天或切换/重滑开场白时酒馆也会触发 MESSAGE_RECEIVED(0)，不自动推进
+  if (!Number.isFinite(message_id) || message_id <= 0) {
+    console.info('[烟火] 跳过开场白楼层(#0)的自动推进（如需从开场白初始化，可手动点击推进）');
+    return;
+  }
   try {
     const latest = useHost().chat.messages(message_id).at(-1);
-    if (!latest || latest.role !== 'assistant' || latest.is_hidden) return;
+    if (!latest || latest.message_id <= 0 || latest.role !== 'assistant' || latest.is_hidden) return;
+    if (busy) { pendingLatest = true; return; }
     const filter = createTextFilter(settings.标签);
     const replyText = filter(String(latest.message || '')).replace(/[\r\n\t]+/g, '').trim();
     const minLength = Math.max(0, settings.运转.自动推进最短字数 ?? 200);

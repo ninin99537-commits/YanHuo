@@ -40,6 +40,8 @@ interface HostEvents {
     onMessageDeleted(listener: () => void): EventOnReturn;
     onMessageSwiped(listener: () => void): EventOnReturn;
     onChatChanged(listener: (chatId: string) => void): EventOnReturn;
+    /** 广播跨插件轻量通知事件（供星晷状态栏等毫秒级刷新；假宿主可省略） */
+    emit?(eventName: string, payload?: unknown): void;
 }
 
 /** 当前用户人设(persona): 主角设定在这里 */
@@ -150,6 +152,14 @@ function createTavernHost(): Host {
             onMessageDeleted: listener => eventOn(tavern_events.MESSAGE_DELETED, listener),
             onMessageSwiped: listener => eventOn(tavern_events.MESSAGE_SWIPED, listener),
             onChatChanged: listener => eventOn(tavern_events.CHAT_CHANGED, listener),
+            emit: (eventName, payload) => {
+                try {
+                    void eventEmit(eventName as EventType, payload);
+                }
+                catch {
+                    // 广播失败不影响主流程
+                }
+            },
         },
         persona: {
             name: () => {

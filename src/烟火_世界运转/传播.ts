@@ -24,12 +24,21 @@ export const 传讯时滞表: Readonly<Record<Exclude<传讯速度, '未选'>, {
 export type 地缘关系 = '本地' | '邻近' | '远方';
 export type 传播等级 = '本地' | '区域' | '全域';
 
-/** 这条事件是否发生在主角所在地区: 事件.地点 与地区名双向包含(都非空才判)。 */
+/** 这条事件是否发生在主角所在地区:
+ *  ① 事件.地点 与地区名双向包含(都非空才判);
+ *  ② 或两者均采用「主城/子区」层级写法(如「长安城/西市」与「长安城/东市」)且同属一个主城(主城名≥2字)。
+ *     同城不同区之间属于一城之内，不应按跨城驿马算 4 天时滞或判为"传不到本地"。 */
 export function 属于本地(event: Pick<WorldEvent, '地点'>, 主角所在: string): boolean {
   const 地点 = String(event.地点 ?? '').trim();
   const 所在 = String(主角所在 ?? '').trim();
   if (!地点 || !所在) return false;
-  return 地点.includes(所在) || 所在.includes(地点);
+  if (地点.includes(所在) || 所在.includes(地点)) return true;
+  const 地点切 = 地点.split(/[/／]/).map(s => s.trim()).filter(Boolean);
+  const 所在切 = 所在.split(/[/／]/).map(s => s.trim()).filter(Boolean);
+  if (地点切.length > 1 && 所在切.length > 1 && 地点切[0].length >= 2 && 地点切[0] === 所在切[0]) {
+    return true;
+  }
+  return false;
 }
 
 /**

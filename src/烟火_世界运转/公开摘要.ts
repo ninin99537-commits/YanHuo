@@ -7,20 +7,42 @@ import { 属于本地, 判传播, 推算所闻, type 所闻 } from './传播';
 // 属于本地 v2.9.2 起住在 传播.ts(地缘关系的一部分); 这里原样转出, 既有调用方与用例不用改 import
 export { 属于本地 } from './传播';
 
+/** 提取时间字符串中的分钟偏移（0~1439）；若无时:分则返回 null */
+function 提取时分分钟(text: unknown): number | null {
+  const m = /(?:^|[\s·T])(\d{1,2}):(\d{2})(?:[^\d]|$)/.exec(String(text ?? '').trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+  return h * 60 + min;
+}
+
+/** 当前世界时间是否已达到或越过下次判定时间（若为同一天且两边都有明确时:分，则需当前时分 >= 判定时分才算到点） */
+function 已达判定时刻(世界时间: string | undefined, 判定时间: string | undefined): boolean {
+  const now = 解析日期(世界时间)?.天;
+  const due = 解析日期(判定时间)?.天;
+  if (now == null || due == null) return false;
+  if (now > due) return true;
+  if (now < due) return false;
+  const nowMin = 提取时分分钟(世界时间);
+  const dueMin = 提取时分分钟(判定时间);
+  if (nowMin != null && dueMin != null) return nowMin >= dueMin;
+  return true;
+}
+
 /** 只选完整事件；等待不会被伪装成结束，未选中记录仍存在存档里。
  *  等待中的事态不能永久沉底：到期、被正文点名、或已经等够轮数的，都要重新进入工作集。
  *  强制(v2.9.3): 本轮掷出到期判定的事件键, 优先级 40(高于正文提及的 30), 一定进工作集。 */
 export function 选工作事件(data: WorldData, settings: Settings, evidence: string, 强制: ReadonlySet<string> = new Set()): WorldEvent[] {
   const policy = 取运转策略(settings.运转);
-  const now = 解析日期(data.世界.时间)?.天;
   const start = (data.统计.推进次数 ?? 0) % Math.max(1, data.事件.length);
   return data.事件.map((event, index) => {
-    const due = 解析日期(event.下次判定时间)?.天;
+    const 到点 = 已达判定时刻(data.世界.时间, event.下次判定时间);
     const mentioned = [event.标题, event.组织, event.地点].filter(Boolean).some(key => evidence.includes(key));
-    const waiting = !!event.等待条件 && !mentioned && !(now != null && due != null && due <= now);
+    const waiting = !!event.等待条件 && !mentioned && !到点;
     // 等待中的事如果一直没被点名/没到期，按位置轮换强制复审，避免"等待"变成永久冷藏。
     const 复审 = waiting && (index - start + data.事件.length) % Math.max(1, data.事件.length) < Math.max(1, Math.floor(policy.重点跟进 / 2));
-    const priority = 强制.has(event.id || event.标题) ? 40 : mentioned ? 30 : now != null && due != null && due <= now ? 20 : 复审 ? 5 : waiting ? -10 : event.阶段 === '进行中' ? 10 : 0;
+    const priority = 强制.has(event.id || event.标题) ? 40 : mentioned ? 30 : 到点 ? 20 : 复审 ? 5 : waiting ? -10 : event.阶段 === '进行中' ? 10 : 0;
     return { event, priority, position: (index - start + data.事件.length) % Math.max(1, data.事件.length) };
   }).sort((a,b) => b.priority - a.priority || a.position - b.position)
     .slice(0, policy.重点跟进).map(row => row.event);

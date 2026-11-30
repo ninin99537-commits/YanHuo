@@ -50,10 +50,25 @@ function 净文本(value: unknown): string {
 }
 
 /**
- * 提取「进行中」的未完成事项内容（兼容数组形态与旧文本形态, 不依赖彼方内部模块）。
- * 已完成 / 已作废的一律忽略。
+ * 判断一条「未完成事项」是否只是围绕主角个人的私下饭局、小额尾款交割或同行琐事（不应喂给世界引擎当公共动向）。
  */
-function 提取进行中事务(raw: unknown): string[] {
+function 是主角私事事务(内容: string, 主角名?: string | null): boolean {
+  const 文 = 内容.trim();
+  if (!文) return true;
+  const 含私事动作 = /吃顿便饭|吃茶|饮茶|同宿|吃早饭|朝食|晚饭|租钱余款|房舍所欠|交割钥匙|立契交割|补齐.*租|租.*小院/.test(文);
+  if (含私事动作) return true;
+  const 名 = String(主角名 ?? '').trim();
+  if (名 && 名.length >= 2 && 文.includes(名) && /便饭|私宅|租|房契|丫鬟|婢女|行李|盘缠|借宿|叙旧|吃茶/.test(文)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 提取「进行中」的未完成事项内容（兼容数组形态与旧文本形态, 不依赖彼方内部模块）。
+ * 已完成 / 已作废 / 纯主角私人琐事的一律忽略。
+ */
+function 提取进行中事务(raw: unknown, 主角名?: string | null): string[] {
   if (!raw) return [];
   const out: string[] = [];
   if (Array.isArray(raw)) {
@@ -62,7 +77,7 @@ function 提取进行中事务(raw: unknown): string[] {
       const 状态 = 净文本((item as Record<string, unknown>)['状态']);
       if (状态 && 状态 !== '进行中') continue;
       const 内容 = 净文本((item as Record<string, unknown>)['内容']);
-      if (内容) out.push(内容);
+      if (内容 && !是主角私事事务(内容, 主角名)) out.push(内容);
       if (out.length >= 每人事务上限) break;
     }
     return out;
@@ -77,7 +92,7 @@ function 提取进行中事务(raw: unknown): string[] {
       .replace(/^\[?T\d+\]?\s*/i, '')
       .replace(/^[\[【(（]?\s*进行中\s*[\]】)）]?\s*[：:·-]?\s*/, '')
       .trim();
-    if (去前缀) out.push(去前缀);
+    if (去前缀 && !是主角私事事务(去前缀, 主角名)) out.push(去前缀);
     if (out.length >= 每人事务上限) break;
   }
   return out;
@@ -87,7 +102,7 @@ function 提取进行中事务(raw: unknown): string[] {
  * 从一份彼方快照载荷中提取公域与暗中打算切片（纯函数, 方便单测）。
  * 严禁把 剧情时间 / 恋爱 / 生理 / 起居 / 心事 / 往事 / 立场值 带出去。
  */
-export function 提取彼方公域切片(载荷: Record<string, any> | null | undefined): 彼方公域切片 | null {
+export function 提取彼方公域切片(载荷: Record<string, any> | null | undefined, 主角名?: string | null): 彼方公域切片 | null {
   if (!载荷 || typeof 载荷 !== 'object') return null;
   const npcMap = 载荷.NPC;
   if (!npcMap || typeof npcMap !== 'object' || Array.isArray(npcMap)) return null;
@@ -121,10 +136,14 @@ export function 提取彼方公域切片(载荷: Record<string, any> | null | un
     const 位置 = 净文本(卡['位置']);
     const 当前目标 = 净文本(卡['当前目标']);
     const 暗中打算 = 净文本(卡['藏起来的打算']);
-    const 进行中事务 = 提取进行中事务(卡['未完成事项']);
+    const 进行中事务 = 提取进行中事务(卡['未完成事项'], 主角名);
     if (!身份锚点 && !位置 && !当前目标 && !暗中打算 && !进行中事务.length)
       continue;
-    const 分 = (暗中打算 ? 100 : 0) + (进行中事务.length ? 50 : 0) + (当前目标 ? 20 : 0);
+    const 名词 = String(主角名 ?? '').trim();
+    const 沾主角私事 = (s: string) => !!(s && ((名词 && 名词.length >= 2 && s.includes(名词)) || /黄小郎君|黄郎君|买婢女|引客钱|上房赁出/.test(s)));
+    const 目标分 = 当前目标 ? (沾主角私事(当前目标) ? 5 : 20) : 0;
+    const 打算分 = 暗中打算 ? (沾主角私事(暗中打算) ? 20 : 100) : 0;
+    const 分 = 打算分 + (进行中事务.length ? 50 : 0) + 目标分;
     const 提及层 = typeof 卡['最后提及楼层'] === 'number' && Number.isFinite(卡['最后提及楼层']) ? 卡['最后提及楼层'] : -1;
     候选.push({
       条: {
@@ -175,9 +194,12 @@ export function 格式化彼方公域切片(切片: 彼方公域切片 | null | 
  * - 纯只读：绝不写入、裁剪或删除彼方的任何聊天/楼层变量。
  * - 容错：未装彼方、聊天未就绪、无快照或格式异常时静默返回 null。
  */
-export function 读取彼方公域切片(host: 只读联动宿主, 截至楼层?: number): 彼方公域切片 | null {
+export function 读取彼方公域切片(host: 只读联动宿主 & { persona?: { name?: () => string | null } }, 截至楼层?: number): 彼方公域切片 | null {
   try {
     let 清空层 = 0;
+    const 主角名 = (() => {
+      try { return host.persona?.name?.() ?? null; } catch { return null; }
+    })();
     const 只读存储: 快照存储 = {
       读索引: () => {
         try {
@@ -221,7 +243,7 @@ export function 读取彼方公域切片(host: 只读联动宿主, 截至楼层?
     });
     if (读.未就绪 || !读.载荷)
       return null;
-    return 提取彼方公域切片(读.载荷);
+    return 提取彼方公域切片(读.载荷, 主角名);
   }
   catch {
     return null;

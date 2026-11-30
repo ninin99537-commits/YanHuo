@@ -314,9 +314,33 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
     if (!(name in factions) && Object.keys(factions).length >= factionLayer.容量) { notes.push(`组织「${name}」暂无新名额，旧实体不被挤掉`); continue; }
     factions[name] = 沿用条目(factionLayer, raw, (oldData.组织?.[name] as unknown as Record<string, unknown>)) as unknown as WorldFaction;
   }
-  const regions = normalizeLayer(parsed.地区, oldData.地区 ?? {}, 取层('地区').容量, 内容字段键(取层('地区')));
+  // 同一父城下子区/里坊防膨胀(借鉴 Multihog worldProgressionLocationRoot)：
+  // 若模型输出的新地区形如「主城/子区」(如「长安城/宣阳坊」)，而同一主城前缀下已有 ≥3 个子地区，拒绝再开第 4 个里坊子区，留出槽位给外部宏观地区。
+  const 筛选后地区载荷: Record<string, any> = {};
+  if (对象(parsed.地区)) {
+    const 已有地区键 = new Set(Object.keys(oldData.地区 ?? {}));
+    const 主城计数 = new Map<string, number>();
+    for (const k of 已有地区键) {
+      const 切 = k.split(/[/／]/).map(s => s.trim()).filter(Boolean);
+      if (切.length > 1) 主城计数.set(切[0], (主城计数.get(切[0]) ?? 0) + 1);
+    }
+    for (const [rawName, item] of Object.entries(parsed.地区)) {
+      const key = 文本(rawName);
+      if (!key || !对象(item)) continue;
+      if (!已有地区键.has(key)) {
+        const 切 = key.split(/[/／]/).map(s => s.trim()).filter(Boolean);
+        if (切.length > 1 && (主城计数.get(切[0]) ?? 0) >= 3) {
+          notes.push(`地区「${key}」所属主城「${切[0]}」已有 ${主城计数.get(切[0])} 个子片区，跳过细碎里坊建档以留出外部宏观地区槽位`);
+          continue;
+        }
+        if (切.length > 1) 主城计数.set(切[0], (主城计数.get(切[0]) ?? 0) + 1);
+      }
+      筛选后地区载荷[key] = item;
+    }
+  }
+  const regions = normalizeLayer(筛选后地区载荷, oldData.地区 ?? {}, 取层('地区').容量, 内容字段键(取层('地区')));
   for (const name of Object.keys(regions)) {
-    const 邻近 = String((parsed.地区?.[name] as any)?.邻近地区 ?? oldData.地区?.[name]?.邻近地区 ?? '').trim();
+    const 邻近 = String((筛选后地区载荷[name] as any)?.邻近地区 ?? oldData.地区?.[name]?.邻近地区 ?? '').trim();
     if (邻近) regions[name].邻近地区 = 邻近;
   }
   const archivedTrends: WorldArchivedTrend[] = [...(oldData.已平息形势 ?? [])];
@@ -398,6 +422,38 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
     else notes.push(`暗线「${name}」暂无新名额，未替换旧线头`);
   }
 
+  // 代码级互斥归档(借鉴 Multihog isSupersededSkeleton)：当某条未终止暗线与进行中事件高度同题重合(标题双向包含或核心双字词重合≥3个)，
+  // 自动将该暗线标为"已发生"并移入已失效暗线归档，根除同一件事既躺在暗线又躺在事件的套娃复读。
+  const 切双字词 = (s: string): string[] => {
+    const 净 = s.replace(/[^\u4e00-\u9fa5a-zA-Z0-9]/g, '');
+    const 词: string[] = [];
+    for (let i = 0; i < 净.length - 1; i++) 词.push(净.slice(i, i + 2));
+    return 词;
+  };
+  for (let i = seeds.length - 1; i >= 0; i--) {
+    const seed = seeds[i];
+    const sTitle = seed.标题.trim();
+    if (sTitle.length < 3) continue;
+    const sGrams = new Set(切双字词(sTitle));
+    const 命中事件 = active.find(ev => {
+      const eTitle = ev.标题.trim();
+      if (eTitle.length < 3) return false;
+      if (eTitle.includes(sTitle) || sTitle.includes(eTitle)) return true;
+      const eGrams = 切双字词(eTitle);
+      const 重合 = eGrams.filter(g => sGrams.has(g)).length;
+      const 短长 = Math.min(sGrams.size, eGrams.length);
+      return 重合 >= 3 && 短长 > 0 && 重合 / 短长 >= 0.25;
+    });
+    if (命中事件) {
+      seeds.splice(i, 1);
+      const 归档原因 = seed.结束原因 || `已公开演化为进行中事态「${命中事件.标题}」`;
+      if (!invalidSeeds.some(e => e.标题 === seed.标题)) {
+        invalidSeeds.push({ ...seed, 成熟度: '已发生', 结束原因: 归档原因 });
+      }
+      notes.push(`暗线「${seed.标题}」已演化为事件「${命中事件.标题}」，自动转为已发生归档`);
+    }
+  }
+
   const expired = [...(oldData.已过期日程 ?? [])];
   let occasions = [...(oldData.日程 ?? [])];
   if (options.运转?.世界日程 !== false) {
@@ -407,6 +463,13 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
     for (const [name, raw] of rawMap) {
       const old = oldMap.get(name);
       const item: WorldOccasion = { 名称: name, 周期: 合并文本(raw.周期, old?.周期, '周期'), 时间: 合并文本(raw.时间, old?.时间, '时间'), 概况: 合并文本(raw.概况, old?.概况, '概况') };
+      // 每日例行作息（晨鼓/暮鼓/宵禁/开闭市等）不具备阶段性日程价值，且公开摘要与面板近期日程本就不展示周期=每天的条目；直接拒收新入库的每日作息，免占日程槽位
+      if (/^(?:每天|每日|日常|天天)$/.test(String(item.周期 ?? '').trim())) {
+        if (!old) {
+          notes.push(`日程「${name}」周期为每天/每日例行作息，不占用公共日程槽位`);
+          continue;
+        }
+      }
       // 范围(v2.9.5)有值才写: 没给范围的日程形状与以前一致
       const 范围 = 合并文本(raw.范围, old?.范围, '范围');
       if (范围) item.范围 = 范围;

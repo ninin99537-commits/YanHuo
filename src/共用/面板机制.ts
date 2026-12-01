@@ -106,6 +106,7 @@ export function 使用面板机制(配置: 面板机制配置) {
 
   /** 重新量球; 返回"是否变了"(没变就不惊动下游重排) */
   function 量球(): boolean {
+    if (parentWin.value?.document?.hidden) return false;
     const el = frame.value;
     if (!el || !el.isConnected) {
       球矩形.value = null;

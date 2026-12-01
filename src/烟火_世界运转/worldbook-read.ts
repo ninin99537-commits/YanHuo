@@ -304,7 +304,13 @@ export async function getActiveWorldbookBundle(scanText: string, options: Worldb
     // 1. 收集各世界书的激活条目(用酒馆主 AI 的激活机制)
     const 扫描书: string[] = [];
     const 激活: { 书名: string; entry: any; 仅设定?: boolean }[] = [];
-    const 实体扫描文本 = String(options.extraFactsScanText ?? '').trim();
+    // 过滤掉正文中已出现的实体词：全部已覆盖时跳过第二次整本世界书激活（省 ~150ms 主线程阻塞）
+    const 扫描正文小写 = String(scanText ?? '').toLowerCase();
+    const 实体扫描文本 = String(options.extraFactsScanText ?? '')
+        .split(/\s+/)
+        .map(w => w.trim())
+        .filter(w => w.length >= 2 && !扫描正文小写.includes(w.toLowerCase()))
+        .join(' ');
     for (const name of names) {
         if (扫描书.includes(name))
             continue;

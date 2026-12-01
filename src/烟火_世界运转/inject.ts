@@ -79,6 +79,32 @@ function 匹配绿灯键(entry: any, 项: 绿灯条目): boolean {
   return entry?.name === 绿灯条目名(项.角色, 项.显示名);
 }
 
+function 关键词等价(a: unknown, b: unknown): boolean {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function 防递归已齐(entry: any): boolean {
+  return entry?.recursion?.prevent_incoming === true
+    && entry?.recursion?.prevent_outgoing === true
+    && (entry?.recursion?.delay_until ?? null) === null;
+}
+
+/** 真实 TavernHelper.getWorldbook() 不返回 extra 字段；显式携带 extra 时才严格比对 */
+function 烟火标记已齐(entry: any, 期望: Record<string, any>): boolean {
+  if (!entry || typeof entry !== 'object') return false;
+  if (!('extra' in entry)) return true;
+  const 实 = entry.extra;
+  if (!实 || typeof 实 !== 'object') return false;
+  for (const [k, v] of Object.entries(期望)) {
+    if (实[k] !== v) return false;
+  }
+  return true;
+}
+
 let warnedNoWorldbook = false;
 
 export interface 世界书同步结果 {
@@ -190,8 +216,29 @@ export async function syncWorldbookEntry(data: WorldData, enabled: boolean, sett
         });
       }
 
-      // 2. 更新蓝灯条目与已有绿灯条目
-      if (existing || 绿灯们.some(项 => existingGreen.some(e => 匹配绿灯键(e, 项)))) {
+      // 2. 更新蓝灯条目与已有绿灯条目（内容/关键词/防递归均无变化时跳过整书写入，避免白刷世界书缓存）
+      const 需更新蓝灯 = Boolean(
+        existing
+        && (
+          existing.name !== sanitizeEntryName(existing.name || WORLDBOOK_ENTRY_NAME)
+          || existing.content !== content
+          || !防递归已齐(existing)
+          || !烟火标记已齐(existing, { yanhuo: true, yanhuoRole: '简报' })
+        ),
+      );
+      const 需更新绿灯 = existingGreen.some(entry => {
+        if (待删条目.has(entry)) return false;
+        const 项 = 绿灯们.find(g => 匹配绿灯键(entry, g));
+        if (!项) return false;
+        return entry.name !== 绿灯条目名(项.角色, 项.显示名)
+          || entry.content !== 项.内容
+          || entry.enabled !== true
+          || entry.strategy?.type !== 'selective'
+          || !关键词等价(entry.strategy?.keys, 项.关键词)
+          || !防递归已齐(entry)
+          || !烟火标记已齐(entry, { yanhuo: true, yanhuoRole: 项.角色, yanhuoKey: 项.键 });
+      });
+      if (需更新蓝灯 || 需更新绿灯) {
         await useHost().worldbook.update(targetBook, wb =>
           wb.map(entry => {
             if (是蓝灯条目(entry)) {

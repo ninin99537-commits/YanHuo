@@ -108,11 +108,12 @@ $(() => {
   useHost().events.onMessageReceived((message_id: number) => {
     clearPendingTick();
     const ticket = epoch;
+    // 错峰防抖(1800ms，与彼方 1000ms / 剧情导演 2600ms 错开)，避免三家同毫秒齐扫世界书卡顿主线程
     tickTimer = setTimeout(() => {
       tickTimer = null;
       if (ticket !== epoch) return;
       handleMessageReceived(message_id).catch(error => console.error('[烟火] 消息处理失败:', error));
-    }, 800);
+    }, 1800);
   });
   useHost().events.onMessageDeleted(() => {
     invalidateWork();

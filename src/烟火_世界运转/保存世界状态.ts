@@ -620,6 +620,30 @@ function snapshotLimit(): number {
  * @param consumeClearLayer 成功写入后是否把「清空层」清零(推进成功后清零 = 清空层只在清空后的首次推进生效)
  * @param metaInput 调用方已持有的元数据; 不传则内部读取
  */
+/** 增量孤儿清理水位（同一聊天首次写入全扫 0..anchor，后续仅扫上次水位到当前锚点的新增楼层，避免每轮拷贝整条聊天文本） */
+let 孤儿清理水位: { 聊天: string; 锚点: number } | null = null;
+
+function 清理孤儿快照楼层(anchorFloor: number, retainedSet: Set<number>, toRemove: Set<number>): void {
+  let 聊天: string | null = null;
+  try {
+    聊天 = useHost().chat.currentChatId?.() ?? null;
+  } catch {
+    聊天 = null;
+  }
+  const 同聊续扫 = 聊天 !== null && 孤儿清理水位 !== null && 孤儿清理水位.聊天 === 聊天 && anchorFloor >= 孤儿清理水位.锚点;
+  const 起始 = 同聊续扫 ? Math.max(0, 孤儿清理水位!.锚点) : 0;
+  for (let fid = 起始; fid <= anchorFloor; fid++) {
+    if (retainedSet.has(fid) || toRemove.has(fid)) continue;
+    try {
+      const fv = useHost().vars.get({ type: 'message', message_id: fid });
+      if (fv && Object.prototype.hasOwnProperty.call(fv, STORAGE_KEY)) toRemove.add(fid);
+    } catch {
+      // 楼层不存在或读取失败时忽略
+    }
+  }
+  if (聊天 !== null) 孤儿清理水位 = { 聊天, 锚点: anchorFloor };
+}
+
 export function writeStateSnapshot(data: WorldData, anchorFloor: number, processedFloor: number, _consumeClearLayer: boolean, metaInput: ChatMeta | null = null, origin?: 楼层归属): boolean {
   try {
     if (origin && !归属仍有效(origin)) return false;
@@ -643,7 +667,15 @@ export function writeStateSnapshot(data: WorldData, anchorFloor: number, process
     const allFloors = [...new Set([...meta.快照楼层, anchorFloor])].sort((a, b) => a - b);
     const limit = snapshotLimit();
     const retained = allFloors.slice(-limit);
-    const next = { ...meta, 版本: DATA_VERSION, 修订: staged.修订, 快照楼层: retained, 提交: { ...meta.提交, [key]: commitId } };
+    const retainedSet = new Set(retained);
+    const 最小保留楼层 = retained[0] ?? 0;
+    const 裁剪后提交: Record<string, string> = {};
+    for (const [k, v] of Object.entries(meta.提交 ?? {})) {
+      const f = Number(k.split(':')[0]);
+      if (!Number.isFinite(f) || retainedSet.has(f) || f >= 最小保留楼层) 裁剪后提交[k] = v;
+    }
+    裁剪后提交[key] = commitId;
+    const next = { ...meta, 版本: DATA_VERSION, 修订: staged.修订, 快照楼层: retained, 提交: 裁剪后提交 };
     if (!saveMeta(next)) {
       try {
         useHost().vars.update(vars => {
@@ -671,21 +703,10 @@ export function writeStateSnapshot(data: WorldData, anchorFloor: number, process
       }
     }
     // 仅在索引已接受新版本后清理旧的完整快照；不裁任何内容字符串。
-    const retainedSet = new Set(retained);
     const toRemove = new Set<number>(allFloors.filter(floor => !retainedSet.has(floor)));
     // 酒馆/MVU 会在用户发消息时把上一楼的楼层变量继承到用户楼，导致未被快照索引追踪的楼层长期堆积旧副本；
-    // 顺手清掉当前锚点及以前不在保留窗口内的孤儿副本，防止聊天存档随楼层无限膨胀。
-    try {
-      const existing = useHost().chat.messages(`0-${anchorFloor}`);
-      for (const msg of existing) {
-        const fid = msg?.message_id;
-        if (typeof fid !== 'number' || retainedSet.has(fid) || toRemove.has(fid)) continue;
-        const fv = useHost().vars.get({ type: 'message', message_id: fid });
-        if (fv && Object.prototype.hasOwnProperty.call(fv, STORAGE_KEY)) toRemove.add(fid);
-      }
-    } catch {
-      // 宿主暂不支持全范围扫描时忽略，仍照常清理已知旧快照
-    }
+    // 增量扫描清理当前锚点及以前不在保留窗口内的孤儿副本（避免每轮拉取整条聊天正文）。
+    清理孤儿快照楼层(anchorFloor, retainedSet, toRemove);
     for (const removed of toRemove) {
       try { useHost().vars.del(STORAGE_KEY, { type: 'message', message_id: removed }); }
       catch (error) { console.warn(`[烟火] 旧快照 #${removed} 暂未清理:`, error); }

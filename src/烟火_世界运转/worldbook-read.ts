@@ -290,6 +290,8 @@ export async function getActiveWorldbookBundle(scanText: string, options: Worldb
         || 命中排除(entry, excludes)));
     /** 被排除名单挡掉的条目(静默排除是排查黑洞: 挡没挡住要能看见) */
     const 排除挡掉: string[] = [];
+    /** 被用户主动排除的条目里带的 AM 编码: 不再逐条报“缺失”, 末尾合并提示一行 */
+    const 被排除AM = new Set<string>();
     const names = 收集书名(!!options.includeGlobal);
     if (names.length === 0) return 空包(warnings);
     // EJS 模板环境提供 getWorldInfoActivatedData(主 AI 的世界书激活逻辑), 同时复用于 EJS 渲染
@@ -320,6 +322,8 @@ export async function getActiveWorldbookBundle(scanText: string, options: Worldb
                 continue;
             if (isExcluded(entry)) {
                 排除挡掉.push(条目标签(entry));
+                for (const ref of 取AM关键词(entry))
+                    被排除AM.add(ref);
                 continue;
             }
             激活.push({ 书名: name, entry });
@@ -414,16 +418,25 @@ export async function getActiveWorldbookBundle(scanText: string, options: Worldb
             已覆盖.add(ref);
     }
     const 缺失AM: string[] = [];
+    const 排除跳过AM: string[] = [];
     for (const raw of options.expectedAM ?? []) {
         const ref = 归一AM(raw);
-        if (!ref || 已覆盖.has(ref) || 缺失AM.includes(ref))
+        if (!ref || 已覆盖.has(ref) || 缺失AM.includes(ref) || 排除跳过AM.includes(ref))
             continue;
+        if (被排除AM.has(ref)) {
+            排除跳过AM.push(ref);
+            continue;
+        }
         缺失AM.push(ref);
         if (跳过AM.has(ref)) {
             warnings.push(`${ref}: 本轮重扫**激活到了**含该 AM 的条目, 但整条求值失败被跳过 —— 这条记忆本轮没有内容(不是没激活)`);
             continue;
         }
         warnings.push(`${ref}: 本轮独立重扫没有读到(扫描文本没有激活含该 AM 的条目)。不补扫旧记忆、不猜映射、不硬凑条数 —— 这条记忆本轮缺失`);
+    }
+    if (排除跳过AM.length > 0) {
+        const 示例 = 排除跳过AM.slice(0, 5).join('、');
+        warnings.push(`已按世界书排除名单跳过 ${排除跳过AM.length} 条 AM 记忆(${示例}${排除跳过AM.length > 5 ? '…' : ''})，不计为异常缺失`);
     }
     return {
         facts: entries.filter(entry => entry.分类 === '设定').map(entry => entry.text).join('\n\n'),

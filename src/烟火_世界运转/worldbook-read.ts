@@ -87,6 +87,12 @@ export interface WorldbookReadOptions {
      * 不猜映射、不补扫旧记忆、不硬凑条数。
      */
     expectedAM?: string[];
+    /**
+     * 烟火已建档的世界实体词串（地区/组织/负责人/形势/暗线/活跃事件名），用于反哺绿灯设定扫描：
+     * 即使主角长期停留在某一隅、正文未提及远方或高层势力，烟火仍能点亮这些既有实体的世界书设定条目。
+     * 严格边界：仅吸收非 AM 的「设定」条目，绝不触发或混入「记忆」条目，不影响 expectedAM 核对。
+     */
+    extraFactsScanText?: string;
     /** 严格(失败关闭): 条件不可判定/缺表/EJS 不可用或失败 → 跳过整条并记原因。默认 **true**。 */
     严格?: boolean;
     /** 不复用也不写入上轮的 ACU/EJS 缓存。默认 **true**(烟火每轮重新读)。 */
@@ -295,7 +301,8 @@ export async function getActiveWorldbookBundle(scanText: string, options: Worldb
     }
     // 1. 收集各世界书的激活条目(用酒馆主 AI 的激活机制)
     const 扫描书: string[] = [];
-    const 激活: { 书名: string; entry: any }[] = [];
+    const 激活: { 书名: string; entry: any; 仅设定?: boolean }[] = [];
+    const 实体扫描文本 = String(options.extraFactsScanText ?? '').trim();
     for (const name of names) {
         if (扫描书.includes(name))
             continue;
@@ -317,6 +324,24 @@ export async function getActiveWorldbookBundle(scanText: string, options: Worldb
             }
             激活.push({ 书名: name, entry });
         }
+        // 世界实体反哺绿灯设定：只吸收非 AM 记忆的纯设定条目，且失败不阻断本轮
+        if (实体扫描文本) {
+            try {
+                const extraActivated = (await env.getWorldInfoActivatedData(name, 实体扫描文本)) || [];
+                for (const entry of extraActivated) {
+                    if (!entry || entry.disable || !entry.content)
+                        continue;
+                    if (取AM关键词(entry).length > 0)
+                        continue;
+                    if (isExcluded(entry))
+                        continue;
+                    激活.push({ 书名: name, entry, 仅设定: true });
+                }
+            }
+            catch {
+                // 实体补充扫描失败时静默退回正文扫描结果
+            }
+        }
     }
     if (排除挡掉.length > 0)
         console.info(`[烟火] ${排除说明(排除挡掉)}`);
@@ -329,7 +354,8 @@ export async function getActiveWorldbookBundle(scanText: string, options: Worldb
         const uid = typeof item.entry?.uid === 'number' ? String(item.entry.uid) : '-';
         const 键 = [item.书名, uid, [...AM].sort().join(','), String(item.entry?.content ?? '')].join('\u0000');
         if (已见.has(键)) {
-            warnings.push(`重复来源已合并:「${item.书名}」里的同一条目(uid ${uid === '-' ? '未确认' : uid})被重复返回`);
+            if (!item.仅设定)
+                warnings.push(`重复来源已合并:「${item.书名}」里的同一条目(uid ${uid === '-' ? '未确认' : uid})被重复返回`);
             continue;
         }
         已见.add(键);

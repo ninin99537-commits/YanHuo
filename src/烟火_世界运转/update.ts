@@ -19,6 +19,30 @@ import { 版本标签 } from './版本';
 import { 判定给模型, 掷到期判定, 收尾到期判定 } from './到期判定';
 import { 维护节奏 } from './节奏';
 import { 格式化彼方公域切片, 读取彼方公域切片 } from './彼方联动';
+import type { WorldData } from './schema';
+
+/** 从烟火已有世界档案提取实体关键词，用于反哺世界书绿灯设定扫描（不触发 AM 记忆）。 */
+export function 收集世界实体扫描词(data: WorldData): string {
+  const 词 = new Set<string>();
+  const 收 = (v: unknown) => {
+    const t = String(v ?? '').trim();
+    if (t.length >= 2) 词.add(t);
+  };
+  for (const name of Object.keys(data.地区 ?? {})) 收(name);
+  for (const [name, f] of Object.entries(data.组织 ?? {})) {
+    收(name);
+    收(f?.负责人);
+  }
+  for (const name of Object.keys(data.形势 ?? {})) 收(name);
+  for (const seed of data.暗线 ?? []) 收(seed?.标题);
+  for (const ev of data.事件 ?? []) {
+    收(ev?.标题);
+    收(ev?.地点);
+    收(ev?.组织);
+    收(ev?.代表人物);
+  }
+  return [...词].join(' ');
+}
 
 export interface 推进结果 {
   状态: '已提交' | '待同步' | '跳过' | '取消' | '失败';
@@ -118,6 +142,7 @@ export async function updateWorld(force = false): Promise<推进结果> {
     stage = '世界书读取';
     const books = settings.运转.读取世界书 ? await getActiveWorldbookBundle(input.scanText, {
       excludeNames: settings.运转.世界书排除, includeGlobal: settings.运转.读取全局世界书, expectedAM: recalled,
+      extraFactsScanText: 收集世界实体扫描词(data),
     }) : null;
     check();
     // 到期掷骰(v2.9.3): 请求前掷一次, 三次原样重试发的是同一份请求, 结果天然一致。

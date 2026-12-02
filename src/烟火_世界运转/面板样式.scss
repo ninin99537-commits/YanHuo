@@ -1115,34 +1115,61 @@ $ease: cubic-bezier(0.22, 1, 0.36, 1);
   .yh-metric-card {
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 5px;
   }
   .yh-metric-top {
     display: flex;
-    align-items: baseline;
+    align-items: flex-start;
     gap: 6px;
     .yh-world-card-actions {
-      margin-left: 4px;
+      flex-shrink: 0;
+      margin-left: auto;
     }
+  }
+  .yh-metric-head {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
   }
   .yh-metric-name {
     font-size: $fs-xs;
-    color: var(--yh-ink-dim);
+    font-weight: $fw-medium;
+    line-height: $lh-snug;
+    color: var(--yh-ink);
+    overflow-wrap: anywhere;
+  }
+  .yh-metric-scope {
+    overflow-wrap: anywhere;
+  }
+  .yh-metric-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 3px 8px;
   }
   .yh-metric-value {
-    margin-left: auto;
     font-family: var(--yh-mono);
     font-size: $fs-md;
     font-weight: $fw-bold;
+    line-height: $lh-snug;
+    overflow-wrap: anywhere;
     @include num;
   }
-  .yh-metric-trend,
+  .yh-metric-trend {
+    flex-shrink: 0;
+    white-space: nowrap;
+    @include faint($fs-2xs);
+  }
   .yh-metric-note {
     margin: 0;
+    line-height: $lh-normal;
     @include faint($fs-2xs);
   }
   .yh-world-card-actions {
     display: flex;
+    flex-shrink: 0;
     gap: 2px;
     margin-left: auto;
     opacity: 0;

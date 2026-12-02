@@ -2107,9 +2107,10 @@ function toggleTrail(key: string) {
                 <ul v-if="metricEntries.length > 0" class="yh-world-grid">
                   <li v-for="[name, m] in metricEntries" :key="name" class="yh-world-card yh-metric-card">
                     <div class="yh-metric-top">
-                      <span class="yh-metric-name">{{ name }}</span>
-                      <span v-if="m.范围" class="yh-world-delta">{{ m.范围 }}</span>
-                      <span class="yh-metric-value">{{ m.值 }}</span>
+                      <div class="yh-metric-head">
+                        <span class="yh-metric-name">{{ name }}</span>
+                        <span v-if="m.范围" class="yh-world-delta yh-metric-scope">{{ m.范围 }}</span>
+                      </div>
                       <div class="yh-world-card-actions">
                         <button class="yh-world-act" @click="startWorldEdit('指标', name)">
                           <PhPencilSimple :size="12" weight="regular" />
@@ -2119,7 +2120,10 @@ function toggleTrail(key: string) {
                         </button>
                       </div>
                     </div>
-                    <span class="yh-metric-trend">{{ trendArrow(m.趋势) }} {{ m.趋势 }}</span>
+                    <div class="yh-metric-main">
+                      <span class="yh-metric-value">{{ m.值 }}</span>
+                      <span class="yh-metric-trend">{{ trendArrow(m.趋势) }} {{ m.趋势 }}</span>
+                    </div>
                     <p v-if="m.说明" class="yh-metric-note">{{ m.说明 }}</p>
                   </li>
                 </ul>

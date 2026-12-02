@@ -26,7 +26,7 @@ import {
 import { klona } from 'klona';
 import { storeToRefs } from 'pinia';
 import { computed, nextTick, ref, watch } from 'vue';
-import { chatCompletion, fetchModelList } from './api';
+import { fetchModelList, 测试连接, 直连是否已降级, 重置直连降级, type 测试连接结果 } from './api';
 import { 版本标签 } from './版本';   // 2026-11-13: :446 用了它但从来没 import（悬空引用）
 import { syncWorldbookEntry } from './inject';
 import { buildInjectionPrompt } from './prompts';
@@ -579,26 +579,52 @@ async function clearWorld() {
 const showKey = ref(false);
 const fetchingModels = ref(false);
 const testing = ref(false);
+const testResult = ref<测试连接结果 | null>(null);
+const directDegraded = ref(直连是否已降级());
+function 同步直连状态() {
+  directDegraded.value = 直连是否已降级();
+}
+function onDirectToggle() {
+  重置直连降级();
+  同步直连状态();
+}
+watch(
+  () => settings.value.接口.地址,
+  () => {
+    重置直连降级();
+    同步直连状态();
+  },
+);
 async function onFetchModels() {
   fetchingModels.value = true;
   try {
-    const list = await fetchModelList();
+    const list = await fetchModelList(klona(settings.value.接口));
     settings.value.接口.模型列表 = list;
     toastSuccess(`获取到 ${list.length} 个模型`);
   } catch (error) {
     toastError(error instanceof Error ? error.message : String(error), '烟火·获取模型失败');
   } finally {
+    同步直连状态();
     fetchingModels.value = false;
   }
 }
 async function onTestConnection() {
   testing.value = true;
+  testResult.value = null;
   try {
-    const content = await chatCompletion([{ role: 'user', content: '收到请只回复两个字: 成功' }], { max_tokens: 16 });
-    toastSuccess(`连接成功: ${content.trim().slice(0, 40)}`);
+    const res = await 测试连接(klona(settings.value.接口));
+    testResult.value = res;
+    if (res.可用) {
+      toastSuccess(res.提示);
+    } else {
+      toastError(res.提示, '烟火·测试失败');
+    }
   } catch (error) {
-    toastError(error instanceof Error ? error.message : String(error), '烟火·测试失败');
+    const msg = error instanceof Error ? error.message : String(error);
+    testResult.value = { 可用: false, 提示: msg, 耗时毫秒: 0, 探测: [msg] };
+    toastError(msg, '烟火·测试失败');
   } finally {
+    同步直连状态();
     testing.value = false;
   }
 }
@@ -626,6 +652,8 @@ function loadApiPreset() {
     return;
   }
   settings.value.接口 = klona(settings.value.接口预设[name]);
+  重置直连降级();
+  同步直连状态();
   toastSuccess(`已加载接口配置预设「${name}」`);
 }
 function deleteApiPreset() {
@@ -1054,7 +1082,18 @@ function toggleTrail(key: string) {
                   </label>
                 </div>
                 <div class="yh-toggles">
-                  <!-- 转发开关已删除: 转发是唯一通路, 没有可切换的东西了 -->
+                  <label class="yh-toggle">
+                    <input v-model="settings.接口.直连" type="checkbox" @change="onDirectToggle" />
+                    <span class="yh-toggle-track"></span>
+                    <span class="yh-toggle-text"
+                      >直连接口<em
+                        >浏览器直接请求，绕开酒馆转发；跨域不通时自动降级转发</em
+                      ></span
+                    >
+                  </label>
+                  <span v-if="settings.接口.直连 && directDegraded" class="yh-field-hint"
+                    >当前已自动降级为酒馆转发（重新开关「直连接口」或修改地址可再次尝试直连）</span
+                  >
                   <label class="yh-toggle">
                     <input v-model="settings.接口.流式" type="checkbox" />
                     <span class="yh-toggle-track"></span>
@@ -1065,6 +1104,16 @@ function toggleTrail(key: string) {
                   <PhLightning :size="13" weight="fill" />
                   {{ testing ? '测试中…' : '测试连接' }}
                 </button>
+                <div
+                  v-if="testResult"
+                  class="yh-test-result"
+                  :class="testResult.可用 ? 'is-ok' : 'is-err'"
+                >
+                  <div class="yh-test-summary">{{ testResult.提示 }}</div>
+                  <div v-for="(line, idx) in testResult.探测" :key="idx" class="yh-test-line">
+                    {{ line }}
+                  </div>
+                </div>
               </div>
               <div class="yh-set-col">
                 <h3 class="yh-col-title">请求与重试</h3>

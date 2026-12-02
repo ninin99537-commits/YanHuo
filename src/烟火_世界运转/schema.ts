@@ -10,9 +10,15 @@ export const ApiConfigSchema = z
     密钥: z.string().default(''),
     模型: z.string().default(''),
     模型列表: z.array(z.string()).default([]),
-    // 转发开关已删除: 转发是唯一通路(浏览器直连那条支路已在 api.ts 里删掉),
-    // 老设置里残留的同名字段由 zod 忽略, 不会报错。
-    /** 流式输出: 交给酒馆服务器转发时对应 should_stream, 上游边生成边返回 */
+    // 老设置里残留的旧版转发开关字段由 zod 忽略, 不会报错。
+    /**
+     * 直连(对齐剧情导演/彼方): 开 = 烟火自己在脚本里 fetch `{地址}/chat/completions`,
+     * **完全不经过酒馆的生成管线** —— 预设、世界书、酒馆转发流式兼容问题都碰不到请求体; 需要接口允许浏览器跨域(CORS)。
+     * 关 = 交给酒馆服务器转发(浏览器不碰跨域)。
+     * 默认开: 连不上(多半是 CORS)时 api.ts 会自动降级成酒馆转发并只提醒一次, 不会让人卡死。
+     */
+    直连: z.boolean().default(true),
+    /** 流式输出: 直连走自解析 SSE, 转发对应 should_stream, 上游边生成边返回 */
     流式: z.boolean().default(false),
     温度: z.coerce
       .number()

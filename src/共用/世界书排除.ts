@@ -52,9 +52,30 @@ interface 排除条目形状 {
  *    **不是**「正文没有前缀」。**「不用它识别」≠「它不存在」。**
  */
 const 各家身份 = [
-  { 家: '彼方', 正文开头: '[彼方 · 幕后NPC状态]', 条目名: '【彼方】NPC幕后生活', 标记: 'bifang' },
-  { 家: '烟火', 正文开头: null, 条目名: '【烟火】世界动向', 标记: 'yanhuo' },
-  { 家: '剧情导演', 正文开头: '[剧情导演 · 编剧备忘]', 条目名: '【剧情导演】编剧备忘', 标记: 'daoyan' },
+  {
+    家: '彼方',
+    正文开头: '[彼方 · 幕后NPC状态]',
+    条目名: '【彼方】NPC幕后生活',
+    条目前缀: ['【彼方】NPC明细·', '【彼方】角色信息明细·'] as readonly string[],
+    正文包含: ['——角色信息明细开始——', '——角色信息明细结束——'] as readonly string[],
+    标记: 'bifang',
+  },
+  {
+    家: '烟火',
+    正文开头: null,
+    条目名: '【烟火】世界动向',
+    条目前缀: ['【烟火】组织·', '【烟火】地区·', '【烟火】事态·', '【烟火】往事·'] as readonly string[],
+    正文包含: [] as readonly string[],
+    标记: 'yanhuo',
+  },
+  {
+    家: '剧情导演',
+    正文开头: '[剧情导演 · 编剧备忘]',
+    条目名: '【剧情导演】编剧备忘',
+    条目前缀: ['【剧情导演】'] as readonly string[],
+    正文包含: [] as readonly string[],
+    标记: 'daoyan',
+  },
 ] as const;
 
 /**
@@ -131,6 +152,26 @@ export const 烟火世界动向锚 = '[烟火 · 世界动向]';
  *  @param 本家 自己那一家的名字（`彼方` / `烟火` / `剧情导演`）
  *  @param 放行 **不排除**这些家的条目（默认空 = 排掉所有别的插件，即原行为）
  */
+function 匹配身份(
+  entry: 排除条目形状,
+  身份: (typeof 各家身份)[number],
+  名: string,
+  备注: string,
+  内容: string,
+): boolean {
+  if (entry.extra?.[身份.标记] === true)
+    return true;
+  if (名 === 身份.条目名 || 备注 === 身份.条目名)
+    return true;
+  if (身份.条目前缀.some(前缀 => 名.startsWith(前缀) || 备注.startsWith(前缀)))
+    return true;
+  if (身份.正文开头 && 内容.startsWith(身份.正文开头))
+    return true;
+  if (身份.正文包含.some(锚 => 内容.includes(锚)))
+    return true;
+  return false;
+}
+
 export function 是别的插件条目(
   entry: 排除条目形状 | null | undefined,
   本家: string,
@@ -147,11 +188,7 @@ export function 是别的插件条目(
     // ⚠ 调用方放行了这一家 → 不当成\"别的插件\"（但**仍然认得出它**，见上方注释）
     if (放行.includes(家.家))
       continue;
-    if (entry.extra?.[家.标记] === true)
-      return true;
-    if (名 === 家.条目名 || 备注 === 家.条目名)
-      return true;
-    if (家.正文开头 && 内容.startsWith(家.正文开头))
+    if (匹配身份(entry, 家, 名, 备注, 内容))
       return true;
   }
   return false;
@@ -189,13 +226,7 @@ export function 是某家的条目(entry: 排除条目形状 | null | undefined,
   const 名 = String(entry.name ?? '').trim();
   const 备注 = String(entry.comment ?? '').trim();
   const 内容 = String(entry.content ?? '').trim();
-  if (entry.extra?.[身份.标记] === true)
-    return true;
-  if (名 === 身份.条目名 || 备注 === 身份.条目名)
-    return true;
-  if (身份.正文开头 && 内容.startsWith(身份.正文开头))
-    return true;
-  return false;
+  return 匹配身份(entry, 身份, 名, 备注, 内容);
 }
 
 /**

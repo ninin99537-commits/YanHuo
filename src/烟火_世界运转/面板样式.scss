@@ -1319,6 +1319,33 @@ $ease: cubic-bezier(0.22, 1, 0.36, 1);
   .yh-field-hint {
     @include faint($fs-2xs);
   }
+  .yh-test-result {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 10px;
+    border-radius: $r-sm;
+    border: 1px solid var(--yh-line-strong);
+    background: var(--yh-field);
+    font-size: $fs-2xs;
+    line-height: $lh-normal;
+    word-break: break-word;
+    &.is-ok {
+      border-color: var(--yh-accent-line);
+      background: var(--yh-accent-soft);
+    }
+    &.is-err {
+      border-color: var(--yh-seal);
+      background: var(--yh-seal-soft);
+    }
+  }
+  .yh-test-summary {
+    color: var(--yh-ink);
+    font-weight: $fw-medium;
+  }
+  .yh-test-line {
+    color: var(--yh-ink-dim);
+  }
   .yh-field-pair {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

@@ -149,15 +149,21 @@ export function 选注入事件(候选: readonly WorldEvent[], 条数: number, �
     .map(row => row.event);
 }
 
-/** 一条事件的注入文本: 字段与顺序来自 事件层.注入列; 带背景=false 时去掉「背景」。空字段不写; 标题来路已标注同类渠道时不重复输出「渠道」行。 */
+/** 一条事件的注入文本: 字段与顺序来自 事件层.注入列; 带背景=false 时去掉「背景」。空字段不写; 标题来路已含渠道性质标注时不再重复输出「渠道」行。 */
 function 事件文本(event: WorldEvent, 带背景: boolean, 标注 = ''): string {
-  const 渠道重复 = !!event.渠道 && 标注.endsWith(` · ${event.渠道}`);
+  const 省略渠道 = !!标注;
   const 行 = (事件层.注入列 ?? [])
-    .filter(键 => (带背景 || 键 !== '背景') && (!渠道重复 || 键 !== '渠道'))
+    .filter(键 => (带背景 || 键 !== '背景') && (!省略渠道 || 键 !== '渠道'))
     .map(键 => [注入标签[键] ?? 键, (event as unknown as Record<string, unknown>)[键]] as const)
     .filter(([, 值]) => !!值)
     .map(([标签, 值]) => `${标签}：${String(值)}`);
   return `${event.标题}（${event.阶段}${标注}）\n` + 行.join('\n');
+}
+
+function 渠道标注词(闻: 所闻): '公告' | '业内' | '传言' {
+  if (闻.渠道性质 === '公告') return '公告';
+  if (闻.渠道性质 === '业内') return '业内';
+  return '传言';
 }
 
 /** 只传到较早一步的远方事件(v2.9.2): 写所在地听到的那一步, 不写"当前"与背景 —— 那是远方此刻的事, 这里还不知道。
@@ -166,11 +172,11 @@ function 传闻文本(event: WorldEvent, 闻: 所闻): string {
   const 行 = ([['时间', 闻.听到时间], ['地点', event.地点], ['当地所闻', 闻.听到变化], ['归属', event.组织], ['代表人物', event.代表人物]] as const)
     .filter(([, 值]) => !!值)
     .map(([标签, 值]) => `${标签}：${String(值)}`);
-  return `${event.标题}（外地传来 · 约${闻.距今天数}天前的消息 · ${闻.公告 ? '公告' : '传言'}）\n` + 行.join('\n');
+  return `${event.标题}（外地传来 · 约${闻.距今天数}天前的消息 · ${渠道标注词(闻)}）\n` + 行.join('\n');
 }
 
 function 来路标注(闻: 所闻): string {
-  return ` · ${闻.关系 === '本地' ? '本地见闻' : '外地传来'} · ${闻.公告 ? '公告' : '传言'}`;
+  return ` · ${闻.关系 === '本地' ? '本地见闻' : '外地传来'} · ${渠道标注词(闻)}`;
 }
 
 /** 一条档案按某层的 注入列 渲染成「标签：值」(空字段不写) */
@@ -229,13 +235,25 @@ function 近期日程段(data: WorldData, settings: Settings, 今: number | unde
     `${日程.名称}（${相对日(差)}${日程.周期 ? `，${日程.周期}` : ''}${范围标注(日程.范围, 主角所在)}）${日程.概况 ? `：${日程.概况}` : ''}`).join('\n');
 }
 
-/** 数据变化(注入与面板共用, v2.9.7 抽出): 指标层开着、趋势不是平稳、这一条有内容、范围对得上; 最多 指标注入条数 条。 */
+/** 数据变化(注入与面板共用, v2.9.7 抽出): 指标层开着、趋势不是平稳、这一条有内容、范围对得上;
+ *  按精确命中主角所在 > 全境 > 同城其他片区排序，最多 指标注入条数 条。 */
 export function 取数据变化(data: WorldData, settings: Settings, 主角所在: string): [string, WorldData['指标'][string]][] {
   if (settings.运转.世界指标 === false) return [];
   const 层 = 取层('指标');
+  const 优先度 = (范围: string | undefined): number => {
+    const 值 = String(范围 ?? '').trim();
+    if (!主角所在) return 值 ? 1 : 0;
+    if (值 === 主角所在) return 0;
+    if (!值) return 1;
+    if (值.includes(主角所在) || 主角所在.includes(值)) return 0;
+    return 2;
+  };
   return Object.entries(data.指标 ?? {})
     .filter(([, 指标]) => 指标.趋势 !== '平稳' && 该注入(层, 指标 as unknown as Record<string, unknown>) && 范围对得上(指标.范围, 主角所在))
-    .slice(0, 指标注入条数);
+    .map((项, 序) => ({ 项, 档: 优先度(项[1].范围), 序 }))
+    .sort((a, b) => a.档 - b.档 || a.序 - b.序)
+    .slice(0, 指标注入条数)
+    .map(row => row.项);
 }
 
 /** 【数据变化】: 条目见 取数据变化 */
@@ -332,12 +350,13 @@ export function 构建公开摘要(data: WorldData, settings: Settings, 选项: 
   }
   const 组织列表 = Object.entries(data.组织 ?? {}).filter(([名]) => 名.trim().length > 0);
   if (组织列表.length > 0) {
-    // 蓝灯只放「组织名（负责人｜覆盖范围）：公开目标」作为目录索引，让主 AI 知道有哪些组织与头领可提及以触发绿灯；动向/外部关系/背景绝不进蓝灯
+    // 蓝灯只放紧凑名录「组织名（具名负责人｜覆盖范围）」引导主 AI 提及以触发绿灯；完整目标/外部关系留在绿灯档案，动向/背景绝不进注入
     lines.push('【已知组织】\n' + 组织列表.map(([名, 组织]) => {
-      const 补充 = [String(组织?.负责人 ?? '').trim(), String(组织?.覆盖范围 ?? '').trim()].filter(Boolean).join('｜');
-      const 标 = 补充 ? `（${补充}）` : '';
-      const 目标 = String(组织?.目标 ?? '').trim();
-      return 目标 ? `- ${名}${标}：${目标}` : `- ${名}${标}`;
+      const 负责人原 = String(组织?.负责人 ?? '').trim();
+      // 若负责人只是组织名本身换壳的纯职衔（如「长安县衙」的「长安县令」），蓝灯索引里省略，免得白占字数
+      const 具名负责人 = 负责人原 && !是泛称人物(负责人原) && !是重复职衔(名, 负责人原) ? 负责人原 : '';
+      const 补充 = [具名负责人, String(组织?.覆盖范围 ?? '').trim()].filter(Boolean).join('｜');
+      return 补充 ? `- ${名}（${补充}）` : `- ${名}`;
     }).join('\n'));
   }
   if (selected.length || 最近了结.length) lines.push('【动态】');
@@ -373,17 +392,43 @@ export interface 绿灯条目 {
 }
 
 const 关键词占位词 = new Set(['未知', '不详', '不明', '无', '暂无', '待定', '无名', '佚名']);
+/** 群体/基层泛称（不含「·」人名分隔符时）：不进绿灯人物关键词，避免高频误触或死词 */
+const 群体泛称式 = /(?:举子|士子|书生|百姓|民众|群众|商客|客商|商贩|市民|居民|村民|工人|学生|员工|巡卒|捕快|差役|衙役|士兵|守军|卫兵|路人|众人|群臣)$/;
 
-/** 从负责人/代表人物字符串（如"家主·林远山"、"萨姆·奥特曼（Sam Altman）"）里提取可读的关键词，自动拆开括号内外并过滤占位词 */
+/** 拆分显式「别名」字段（顿号/逗号/分号分隔），不猜测中文地名内部的汉字 */
+function 拆别名词(别名?: string): string[] {
+  return String(别名 ?? '')
+    .split(/[、,，；;\r\n]+/)
+    .map(w => w.trim())
+    .filter(w => w.length >= 2 && !关键词占位词.has(w));
+}
+
+function 是泛称人物(文: string): boolean {
+  const 净 = String(文 ?? '').trim();
+  if (!净 || 关键词占位词.has(净)) return true;
+  if (/[·・:：]/.test(净)) return false;
+  return 群体泛称式.test(净);
+}
+
+/** 判别如「长安县衙」的「长安县令」、「西市署」的「西市令」、「朔方节度使署」的「朔方节度使」这类无名纯职衔 */
+function 是重复职衔(组织名: string, 负责人: string): boolean {
+  const 职 = 负责人.trim();
+  if (!职 || /[·・:：]/.test(职)) return false;
+  const 职干 = 职.replace(/(?:县令|府尹|刺史|侍郎|尚书|节度使|都督|局长|署长|会长|帮主|宗主|掌门|负责人|主管|令)$/, '');
+  if (职干 === 职 || 职干.length < 2) return false;
+  return 组织名.includes(职干);
+}
+
+/** 从负责人/代表人物字符串（如"家主·林远山"、"萨姆·奥特曼（Sam Altman）"）里提取可读的关键词，自动拆开括号内外并过滤占位词与群体泛称 */
 function 提取负责人关键词(负责人: string): string[] {
   const 词们: string[] = [];
   const 加词 = (raw: string) => {
     const 词 = raw.trim();
-    if (词.length >= 2 && !关键词占位词.has(词)) 词们.push(词);
+    if (词.length >= 2 && !关键词占位词.has(词) && !是泛称人物(词)) 词们.push(词);
   };
   for (const 段 of String(负责人 ?? '').split(/[、,，/；;]+/)) {
     const 整 = 段.trim();
-    if (!整 || 关键词占位词.has(整)) continue;
+    if (!整 || 是泛称人物(整)) continue;
     const 去括号 = 整.replace(/[（(][^）)]*[）)]/g, '').trim();
     if (去括号 && 去括号 !== 整) {
       加词(去括号);
@@ -399,14 +444,29 @@ function 提取负责人关键词(负责人: string): string[] {
   return Array.from(new Set(词们));
 }
 
+/** 提取组织绿灯关键词：支持「政事堂/中书门下」这类标点分层 + 具名负责人拆词 + 显式「别名」 */
+export function 提取组织关键词(组织名: string, 负责人 = '', 别名 = ''): string[] {
+  const 整 = String(组织名 ?? '').trim();
+  if (!整) return [];
+  const 词们: string[] = [整];
+  for (const 段 of 整.split(/[/／·・]+/)) {
+    const 净 = 段.trim();
+    if (净.length >= 2 && !关键词占位词.has(净)) 词们.push(净);
+  }
+  for (const 词 of 提取负责人关键词(负责人)) 词们.push(词);
+  for (const 词 of 拆别名词(别名)) 词们.push(词);
+  return Array.from(new Set(词们));
+}
+
 /**
- * 从层级式地区名（如"长安城/平康坊"、"河南府/东都洛阳"）中提取正文会自然写出的绿灯触发词：
+ * 从层级式地区名（如"长安城/平康坊"、"河南府/东都洛阳"）与显式「别名」中提取绿灯触发词：
  *  - 始终包含原名 `键`；
- *  - 若含 `/`、`·`、`・` 分层，额外提取具体子片区名；
+ *  - 只按纯标点 `/`、`·`、`・` 分层，绝不按「和/与/及」等汉字硬拆（避免误拆「永和坊」「仁和县」「百和堂」）；
  *  - 若某个高层前缀被多个地区共用（如多个"长安城/XX"），不在单个子地区上放"长安城"，以免提主城时把所有子区全量误触；
- *  - 若某个前缀在全部地区里唯一（如"河南府/东都洛阳"），则前后段及"东都洛阳"→"洛阳"都作为触发词。
+ *  - 兼容"东都洛阳"→"洛阳"这类带方位都城前缀的复合名；
+ *  - 合并显式「别名」字段里的简称/别称/核心地名。
  */
-export function 提取地区关键词(地区名: string, 全部地区名: readonly string[] = []): string[] {
+export function 提取地区关键词(地区名: string, 全部地区名: readonly string[] = [], 别名 = ''): string[] {
   const 整 = String(地区名 ?? '').trim();
   if (!整) return [];
   const 词们: string[] = [整];
@@ -427,6 +487,7 @@ export function 提取地区关键词(地区名: string, 全部地区名: readon
       if (都城尾?.[1]) 词们.push(都城尾[1]);
     }
   }
+  for (const 词 of 拆别名词(别名)) 词们.push(词);
   return Array.from(new Set(词们));
 }
 
@@ -452,7 +513,7 @@ export function 构建绿灯条目(
     if (!键 || !组织) continue;
     const 正文 = 字段行(['目标', '负责人', '覆盖范围', '外部关系'], 组织 as unknown as Record<string, unknown>);
     if (!正文) continue;
-    const 关键词 = Array.from(new Set([键, ...提取负责人关键词(组织.负责人 ?? '')]));
+    const 关键词 = 提取组织关键词(键, 组织.负责人 ?? '', 组织.别名 ?? '');
     条目们.push({
       角色: '组织',
       键,
@@ -473,7 +534,7 @@ export function 构建绿灯条目(
       角色: '地区',
       键,
       显示名: 键,
-      关键词: 提取地区关键词(键, 全部地区键),
+      关键词: 提取地区关键词(键, 全部地区键, 地区.别名 ?? ''),
       内容: `[烟火 · 地区档案]\n地区：${键}\n${正文}`,
     });
   }
@@ -495,12 +556,12 @@ export function 构建绿灯条目(
       if (!标题) continue;
       const 地点词 = String(event.地点 ?? '').trim();
       const 组织词 = String(event.组织 ?? '').trim();
-      const 地点词组 = 地点词 && 地点词 !== 当前所在 ? 提取地区关键词(地点词, 全部地区键) : [];
+      const 地点词组 = 地点词 && 地点词 !== 当前所在 ? 提取地区关键词(地点词, 全部地区键, data.地区?.[地点词]?.别名 ?? '') : [];
       const 关键词 = Array.from(new Set([
         标题,
         // 跳过主角当前所在地，避免在本地对话时把所有落选本地事件一并激活
         ...地点词组,
-        组织词,
+        ...提取组织关键词(组织词, '', data.组织?.[组织词]?.别名 ?? ''),
         ...提取负责人关键词(event.代表人物 ?? ''),
       ].filter(w => w.length >= 2 && !关键词占位词.has(w))));
       let 正文文本: string;

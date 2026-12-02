@@ -266,7 +266,7 @@ const 简报激活 = computed(() => 当前分区.value === 'now' || 当前分区
 // 字段清单(名字/标签/枚举/多行)只在 世界字段表.ts 一处(候选 4): 这里按层取, 不再手抄字段名。
 type WorldLayer = 世界条目层;
 const layerFields: Record<WorldLayer, { key: string; label: string; enum?: readonly string[]; multiline?: boolean }[]> = {
-  地区: [...表单定义(取层('地区')), { key: '邻近地区', label: '邻近地区（顿号分隔）' }],
+  地区: 表单定义(取层('地区')),
   形势: 表单定义(取层('形势')),
   暗线: 表单定义(取层('暗线')),
   日程: 表单定义(取层('日程')),
@@ -322,6 +322,7 @@ const scaleFilter = ref<'全部' | '一般' | '重大'>('全部');
 /** 事件表单的下拉与筛选的枚举只有 世界字段表.ts 一处来源(以前模板里手抄了六组字面量) */
 const 规模选项 = 事件枚举.规模;
 const 传播选项 = 事件枚举.传播;
+const 渠道选项 = 事件枚举.渠道;
 const 阶段选项 = 事件枚举.阶段;
 const 公开性选项 = 事件枚举.公开性;
 // 元素类型跟筛选变量走: 以前写成 readonly string[], 模板里 `stageFilter = option` / `scaleFilter = option`
@@ -364,7 +365,7 @@ watch(
 );
 
 function 拆邻近地区(文本?: string): string[] {
-  return String(文本 ?? '').split(/[、,，/；;\s]+/).map(s => s.trim()).filter(Boolean);
+  return String(文本 ?? '').split(/[、,，；;\r\n]+/).map(s => s.trim()).filter(Boolean);
 }
 
 function 跳转地区(目标名: string) {
@@ -440,7 +441,7 @@ function 改传讯速度(event: Event) {
   toastSuccess(`本聊天的传讯速度：${值}`);
 }
 
-/** 打开世界概述编辑(时间/氛围/总览) */
+/** 打开世界概述编辑(时间/主角所在/氛围) */
 function openEdit() {
   会话.value = 打开概述会话(data.value);
 }
@@ -513,10 +514,10 @@ function startEditFaction() {
     会话.value = 新会话;
   }
 }
-const newFactionDraft = ref<{ 名称: string; 目标: string; 动向: string; 背景: string; 覆盖范围: string; 外部关系: string; 负责人: string } | null>(null);
+const newFactionDraft = ref<{ 名称: string; 目标: string; 动向: string; 背景: string; 覆盖范围: string; 外部关系: string; 负责人: string; 别名: string } | null>(null);
 function startAddFaction() {
   取消编辑();
-  newFactionDraft.value = { 名称: '', 目标: '', 动向: '', 背景: '', 覆盖范围: '', 外部关系: '', 负责人: '' };
+  newFactionDraft.value = { 名称: '', 目标: '', 动向: '', 背景: '', 覆盖范围: '', 外部关系: '', 负责人: '', 别名: '' };
 }
 function saveNewFaction() {
   if (!newFactionDraft.value) return;
@@ -1385,9 +1386,8 @@ function toggleTrail(key: string) {
           <section class="yh-sec yh-sec-now" data-sec="now">
             <div class="yh-now-banner">
             <div class="yh-now-lead">
-            <div v-if="world.世界.氛围 || world.世界.总览 || 节奏行" class="yh-mood-quote">
+            <div v-if="world.世界.氛围 || 节奏行" class="yh-mood-quote">
               <p v-if="world.世界.氛围" class="yh-now-mood">{{ world.世界.氛围 }}</p>
-              <p v-if="world.世界.总览" class="yh-now-trend">{{ world.世界.总览 }}</p>
               <p v-if="节奏行" class="yh-now-pace">{{ 节奏行 }}</p>
             </div>
             <p v-if="!hasWorld" class="yh-now-empty">
@@ -1447,7 +1447,7 @@ function toggleTrail(key: string) {
                   placeholder="填地区名；留空 = 未知（不判本地、不出【所在地】）"
                 />
               </label>
-              <label class="yh-field">
+              <label class="yh-field yh-field-wide">
                 <span class="yh-field-label">氛围</span>
                 <input
                   v-model="概述会话.草稿.氛围"
@@ -1455,15 +1455,6 @@ function toggleTrail(key: string) {
                   class="yh-input"
                   placeholder="一句当前世界整体氛围，非主角身边的氛围，而是整个世界的主调"
                 />
-              </label>
-              <label class="yh-field yh-field-wide">
-                <span class="yh-field-label">总览</span>
-                <textarea
-                  v-model="概述会话.草稿.总览"
-                  class="yh-input yh-textarea"
-                  rows="2"
-                  placeholder="一两句世界总体走向"
-                ></textarea>
               </label>
             </div>
           </section>
@@ -1568,8 +1559,11 @@ function toggleTrail(key: string) {
                         </select>
                       </div>
                       <div class="yh-edit-row">
-                        <input v-model="editingEvent!.草稿.渠道" class="yh-input" placeholder="渠道" />
+                        <select v-model="editingEvent!.草稿.渠道" class="yh-input yh-select">
+                          <option v-for="s in 渠道选项" :key="s" :value="s">{{ s }}</option>
+                        </select>
                         <input v-model="editingEvent!.草稿.组织" class="yh-input" placeholder="关联组织" />
+                        <input v-model="editingEvent!.草稿.关联形势" class="yh-input" placeholder="关联形势（可选）" />
                       </div>
                       <div class="yh-edit-row">
                         <input
@@ -1640,6 +1634,7 @@ function toggleTrail(key: string) {
                         >到期 · {{ event.判定.结果 }}</span
                       >
                       <span v-if="event.组织" class="yh-badge yh-badge-plain">{{ event.组织 }}</span>
+                      <span v-if="event.关联形势" class="yh-badge yh-badge-plain" title="关联形势">势 · {{ event.关联形势 }}</span>
                       <span v-if="event.代表人物" class="yh-badge yh-badge-plain">{{ event.代表人物 }}</span>
                     </div>
                     <button
@@ -1702,7 +1697,11 @@ function toggleTrail(key: string) {
               </label>
               <label class="yh-field">
                 <span class="yh-field-label">负责人</span>
-                <input v-model="newFactionDraft.负责人" type="text" class="yh-input" placeholder="如 会长·陈远" />
+                <input v-model="newFactionDraft.负责人" type="text" class="yh-input" placeholder="如 会长·陈远（无具名人物留空）" />
+              </label>
+              <label class="yh-field">
+                <span class="yh-field-label">别名（可选）</span>
+                <input v-model="newFactionDraft.别名" type="text" class="yh-input" placeholder="顿号分隔简称或民间叫法，用于绿灯按需触发" />
               </label>
               <div class="yh-edit-actions">
                 <button class="yh-btn yh-btn-primary yh-btn-sm" @click="saveNewFaction">
@@ -1746,7 +1745,10 @@ function toggleTrail(key: string) {
                   </div>
                   <div class="yh-detail-row">
                     <dt>动向</dt>
-                    <dd>{{ selectedFactionData.动向 || '—' }}</dd>
+                    <dd>
+                      {{ selectedFactionData.动向 || '—' }}
+                      <span v-if="selectedFactionData.更新于" class="yh-muted">（更新于 {{ selectedFactionData.更新于 }}）</span>
+                    </dd>
                   </div>
                   <div class="yh-detail-row">
                     <dt>覆盖范围</dt>
@@ -1755,6 +1757,10 @@ function toggleTrail(key: string) {
                   <div class="yh-detail-row">
                     <dt>外部关系</dt>
                     <dd>{{ selectedFactionData.外部关系 || '—' }}</dd>
+                  </div>
+                  <div v-if="selectedFactionData.别名" class="yh-detail-row">
+                    <dt>别名</dt>
+                    <dd>{{ selectedFactionData.别名 }}</dd>
                   </div>
                   <div v-if="selectedFactionData.背景" class="yh-detail-row">
                     <dt>背景</dt>
@@ -1808,8 +1814,12 @@ function toggleTrail(key: string) {
                     ></textarea>
                   </label>
                   <label class="yh-field">
-                    <span class="yh-field-label">负责人（首领/掌门/对外代言人，头衔+名字）</span>
+                    <span class="yh-field-label">负责人（具名首领/掌门/代言人，头衔+名字；无具名人物留空）</span>
                     <input v-model="组织会话!.草稿.负责人" type="text" class="yh-input" placeholder="如 家主·林远山" />
+                  </label>
+                  <label class="yh-field">
+                    <span class="yh-field-label">别名（可选，顿号分隔简称或民间叫法，用于绿灯触发）</span>
+                    <input v-model="组织会话!.草稿.别名" type="text" class="yh-input" placeholder="如 粟特胡商、康氏柜坊" />
                   </label>
                   <div class="yh-edit-actions">
                     <button class="yh-btn yh-btn-primary yh-btn-sm" @click="saveFactionEdit">
@@ -1980,9 +1990,13 @@ function toggleTrail(key: string) {
                           </button>
                         </dd>
                       </div>
-                      <div v-if="r.背景">
-                        <dt>背景</dt>
-                        <dd>{{ r.背景 }}</dd>
+                      <div v-if="r.别名">
+                        <dt>别名</dt>
+                        <dd>{{ r.别名 }}</dd>
+                      </div>
+                      <div v-if="r.更新于">
+                        <dt>局势更新</dt>
+                        <dd>{{ r.更新于 }}</dd>
                       </div>
                     </dl>
                   </li>
@@ -2026,9 +2040,9 @@ function toggleTrail(key: string) {
                         <dt>线索</dt>
                         <dd>{{ seed.线索 }}</dd>
                       </div>
-                      <div v-if="seed.背景">
-                        <dt>背景</dt>
-                        <dd>{{ seed.背景 }}</dd>
+                      <div v-if="seed.触发条件">
+                        <dt>触发条件</dt>
+                        <dd>{{ seed.触发条件 }}</dd>
                       </div>
                     </dl>
                   </li>

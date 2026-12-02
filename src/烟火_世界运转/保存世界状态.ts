@@ -138,7 +138,7 @@ function 取归档(snapshot: Record<string, any>, 内嵌键: string, 引用键: 
 export function emptyData(): WorldData {
   return {
     版本: DATA_VERSION,
-    世界: { 时间: '', 氛围: '', 总览: '' },
+    世界: { 时间: '', 氛围: '' },
     地区: {},
     形势: {},
     暗线: [],
@@ -342,8 +342,6 @@ export function sanitizeSnapshot(原快照: Record<string, any>, 池: 归档池 
     data.世界 = {
       时间: String(snapshot.世界.时间 ?? ''),
       氛围: String(snapshot.世界.氛围 ?? ''),
-      // 旧快照的「大势」(一句话) 迁移为「总览」
-      总览: String(snapshot.世界.总览 ?? snapshot.世界.大势 ?? ''),
     };
     // v2.9.1 主角所在: 有非空字符串才带出来(旧快照读回的形状与以前逐字一致)
     const 所在 = typeof snapshot.世界.主角所在 === 'string' ? snapshot.世界.主角所在.trim() : '';
@@ -361,15 +359,20 @@ export function sanitizeSnapshot(原快照: Record<string, any>, 池: 归档池 
   if (snapshot.组织 && typeof snapshot.组织 === 'object' && !Array.isArray(snapshot.组织)) {
     for (const [name, faction] of Object.entries(snapshot.组织) as [string, Record<string, unknown>][]) {
       // 旧快照迁移: v1.7 前的组织缺 背景/领地/外部关系, 缺省补空串(领地 → 覆盖范围); 「对主角态度」已废弃, 丢弃
-      if (faction && typeof faction === 'object') data.组织[name] = 规范化条目<WorldFaction>(取层('组织'), faction);
+      if (faction && typeof faction === 'object') {
+        const 条 = 规范化条目<WorldFaction>(取层('组织'), faction);
+        const 更新于 = typeof faction.更新于 === 'string' ? faction.更新于.trim() : '';
+        if (更新于) 条.更新于 = 更新于;
+        data.组织[name] = 条;
+      }
     }
   }
   if (snapshot.地区 && typeof snapshot.地区 === 'object' && !Array.isArray(snapshot.地区)) {
     for (const [name, region] of Object.entries(snapshot.地区) as [string, Record<string, unknown>][]) {
       if (region && typeof region === 'object') {
         const 条 = 规范化条目<WorldRegion>(取层('地区'), region);
-        const 邻近 = typeof region.邻近地区 === 'string' ? region.邻近地区.trim() : '';
-        if (邻近) 条.邻近地区 = 邻近;
+        const 更新于 = typeof region.更新于 === 'string' ? region.更新于.trim() : '';
+        if (更新于) 条.更新于 = 更新于;
         data.地区[name] = 条;
       }
     }

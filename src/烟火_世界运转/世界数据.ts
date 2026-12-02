@@ -1,14 +1,14 @@
 import type { Settings, WorldArchivedFaction, WorldArchivedTrend, WorldData, WorldEvent, WorldFaction, WorldMetric, WorldOccasion, WorldSeed, WorldTrend } from './schema';
 import { SEED_MATURITY, 迁移枚举值, 迁移旧键名 } from './schema';
 import { EVENT_LIMIT, 内容字段键, 取层, 占位词, 沿用条目, 规范化事件字段, 规范化条目, 事件层 } from './世界字段表';
-import { 保底世界时间, 解析日期, type 世界时间约束 } from './时间校验';
+import { 保底世界时间, 替换日期文本, 解析日期, type 世界时间约束 } from './时间校验';
 import { 取运转策略, type 运转密度 } from './运转策略';
 
 export function 签事件id(): string {
   return `e${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 }
 export function 有世界数据(data: WorldData): boolean {
-  return Boolean(data.世界.时间 || data.世界.总览 || data.事件.length || Object.keys(data.组织).length
+  return Boolean(data.世界.时间 || data.世界.氛围 || data.事件.length || Object.keys(data.组织).length
     || Object.keys(data.地区 ?? {}).length || Object.keys(data.形势 ?? {}).length || data.暗线?.length
     || data.日程?.length || Object.keys(data.指标 ?? {}).length);
 }
@@ -37,8 +37,9 @@ export function normalizeEvent(raw: any, worldTime: string, old?: WorldEvent): (
     const names = [field.键, ...(field.别名 ?? []), ...(field.旧名 ?? [])];
     const key = names.find(name => raw[name] != null);
     let value = key === undefined ? (old as any)?.[field.键] : raw[key];
-    // v2.10.0: 模型照旧习惯写的老词(大事/天下/尾声…)先换成新词, 不当成越界值退回旧值
-    if (field.枚举) value = 迁移枚举值(value);
+    // v2.10.0+: 字段专属归一化(如 渠道 → 公告/业内/风闻)或老词迁移，不当成越界值退回旧值
+    if (field.归一化) value = field.归一化(value);
+    else if (field.枚举) value = 迁移枚举值(value);
     if (old && field.枚举 && !field.枚举.includes(文本(value, field.键))) value = (old as any)[field.键];
     if (field.键 === '背景') value = 合并文本(value, old?.背景, field.键);
     source[field.键] = value;
@@ -156,8 +157,8 @@ export function 定主角所在(给值: unknown, 旧值: string | undefined, 地
   return 最后;
 }
 
-/** 周期日程的下一轮日期：只处理能解析成公历的周期(每年/每季/每月/每周/每天)，
- *  古代历法保持原文不伪造日期；算出来的新日期若仍早于当前世界时间，继续往前推。 */
+/** 周期日程的下一轮日期：支持公历与可解析的年号中文历法(每年/每半年/每季/每月/每两周/每旬/每周/每天)，
+ *  无法解析的历法保持原文不伪造日期；算出来的新日期若仍早于当前世界时间，继续往前推。 */
 function 下一次日程日期(时间: string, 周期: string, 世界日: number): string | null {
   const 周期文本 = String(周期 ?? '').trim();
   const 步长 = /每两年|两年/.test(周期文本) ? { 年: 2 }
@@ -166,9 +167,10 @@ function 下一次日程日期(时间: string, 周期: string, 世界日: number
         : /每季|一季|季度/.test(周期文本) ? { 月: 3 }
           : /每月|一月|月度/.test(周期文本) ? { 月: 1 }
             : /每两周|两周|双周|半月/.test(周期文本) ? { 日: 14 }
-              : /每周|一周|星期/.test(周期文本) ? { 日: 7 }
-                : /每天|每日/.test(周期文本) ? { 日: 1 }
-                  : null;
+              : /每旬|十日|旬休/.test(周期文本) ? { 日: 10 }
+                : /每周|一周|星期/.test(周期文本) ? { 日: 7 }
+                  : /每天|每日/.test(周期文本) ? { 日: 1 }
+                    : null;
   if (!步长) return null;
   let 日期 = 解析日期(时间);
   if (!日期) return null;
@@ -179,13 +181,7 @@ function 下一次日程日期(时间: string, 周期: string, 世界日: number
     if (步长.日) 基准.setUTCDate(基准.getUTCDate() + 步长.日);
     const 下一天: number = 基准.getTime();
     if (下一天 <= 世界日) { 日期 = { 年: 基准.getUTCFullYear(), 月: 基准.getUTCMonth() + 1, 日: 基准.getUTCDate(), 天: 下一天 }; continue; }
-    const 原时间 = 时间;
-    const 格式 = /(\d{4})年(\d{1,2})月(\d{1,2})/.test(原时间) ? '中文' : 'iso';
-    const 新日期 = 基准;
-    const 年月日 = 格式 === '中文'
-      ? `${新日期.getUTCFullYear()}年${新日期.getUTCMonth() + 1}月${新日期.getUTCDate()}日`
-      : `${新日期.getUTCFullYear()}-${String(新日期.getUTCMonth() + 1).padStart(2, '0')}-${String(新日期.getUTCDate()).padStart(2, '0')}`;
-    return 原时间.replace(/(\d{4})年(\d{1,2})月(\d{1,2})[日号]?|(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/, 年月日);
+    return 替换日期文本(时间, 基准);
   }
   return null;
 }
@@ -194,7 +190,7 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
   if (!对象(原载荷)) throw Error('AI 返回的 JSON 顶层必须是对象');
   // v2.10.1: 模型照旧写的老层名/老字段名(地域/势力/伏笔…、前情/当权者…)先搬到新名下
   const parsed = 迁移旧键名(原载荷);
-  if (!对象(parsed.世界)) throw Error('缺少「世界」对象(应包含 时间/氛围/总览)，请重新输出');
+  if (!对象(parsed.世界)) throw Error('缺少「世界」对象(应包含 时间/氛围)，请重新输出');
   const rawTime = 文本(parsed.世界.时间, '世界.时间');
   if (!rawTime) throw Error('「世界.时间」为空；没有新时间依据时原样沿用上次时间');
   const 时间结果 = 保底世界时间(rawTime, oldData.世界.时间, 时间约束);
@@ -312,7 +308,12 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
     }
     if (!(name in factions) && archivedFactionNames.has(name)) { notes.push(`组织「${name}」已经解体，未因旧回忆复活`); continue; }
     if (!(name in factions) && Object.keys(factions).length >= factionLayer.容量) { notes.push(`组织「${name}」暂无新名额，旧实体不被挤掉`); continue; }
-    factions[name] = 沿用条目(factionLayer, raw, (oldData.组织?.[name] as unknown as Record<string, unknown>)) as unknown as WorldFaction;
+    const oldFaction = oldData.组织?.[name];
+    const nextFaction = 沿用条目(factionLayer, raw, (oldFaction as unknown as Record<string, unknown>)) as unknown as WorldFaction;
+    const 动向变动 = !oldFaction || nextFaction.动向 !== oldFaction.动向;
+    const 组织更新于 = 动向变动 ? time : (oldFaction?.更新于 ?? '');
+    if (组织更新于) nextFaction.更新于 = 组织更新于;
+    factions[name] = nextFaction;
   }
   // 同一父城下子区/里坊防膨胀(借鉴 Multihog worldProgressionLocationRoot)：
   // 若模型输出的新地区形如「主城/子区」(如「长安城/宣阳坊」)，而同一主城前缀下已有 ≥3 个子地区，拒绝再开第 4 个里坊子区，留出槽位给外部宏观地区。
@@ -338,10 +339,20 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
       筛选后地区载荷[key] = item;
     }
   }
-  const regions = normalizeLayer(筛选后地区载荷, oldData.地区 ?? {}, 取层('地区').容量, 内容字段键(取层('地区')));
+  const regionFields = 内容字段键(取层('地区')).filter(k => k !== '邻近地区' && k !== '别名');
+  const regions = normalizeLayer(筛选后地区载荷, oldData.地区 ?? {}, 取层('地区').容量, regionFields);
   for (const name of Object.keys(regions)) {
-    const 邻近 = String((筛选后地区载荷[name] as any)?.邻近地区 ?? oldData.地区?.[name]?.邻近地区 ?? '').trim();
+    const oldRegion = oldData.地区?.[name];
+    const 原始地区 = 筛选后地区载荷[name] as Record<string, unknown> | undefined;
+    const 邻近 = 文本(原始地区?.邻近地区 ?? 原始地区?.相邻地区 ?? 原始地区?.毗邻地区 ?? oldRegion?.邻近地区);
     if (邻近) regions[name].邻近地区 = 邻近;
+    else delete regions[name].邻近地区;
+    const 别名 = 文本(原始地区?.别名 ?? 原始地区?.简称 ?? 原始地区?.别称 ?? 原始地区?.又名 ?? oldRegion?.别名);
+    if (别名) regions[name].别名 = 别名;
+    else delete regions[name].别名;
+    const 局势变动 = !oldRegion || regions[name].局势 !== oldRegion.局势;
+    const 地区更新于 = 局势变动 ? time : (oldRegion?.更新于 ?? '');
+    if (地区更新于) regions[name].更新于 = 地区更新于;
   }
   const archivedTrends: WorldArchivedTrend[] = [...(oldData.已平息形势 ?? [])];
   const archivedTrendNames = new Set(archivedTrends.map(t => t.名称));
@@ -409,7 +420,14 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
     if (!name || seedSeen.has(name) || invalidSeeds.some(e => e.标题 === name)) continue;
     seedSeen.add(name);
     const old = oldSeeds.get(name);
-    const item: WorldSeed = { 标题: name, 线索: 合并文本(raw.线索, old?.线索, '线索'), 指向: 合并文本(raw.指向, old?.指向, '指向'), 成熟度: pickEnum(raw.成熟度, SEED_MATURITY, old?.成熟度 ?? '酝酿'), 背景: 合并文本(raw.背景, old?.背景, '背景') };
+    const 触发条件 = 合并文本(raw.触发条件 ?? raw.爆发条件 ?? raw.推进条件 ?? raw.成熟条件, old?.触发条件, '触发条件');
+    const item: WorldSeed = {
+      标题: name,
+      线索: 合并文本(raw.线索, old?.线索, '线索'),
+      指向: 合并文本(raw.指向, old?.指向, '指向'),
+      成熟度: pickEnum(raw.成熟度, SEED_MATURITY, old?.成熟度 ?? '酝酿'),
+      ...(触发条件 ? { 触发条件 } : {}),
+    };
     const 终止原因 = 合并文本(raw.结束原因, old?.结束原因, '结束原因');
     if (终止原因) item.结束原因 = 终止原因;
     const index = seeds.findIndex(e => e.标题 === name);
@@ -508,7 +526,7 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
   const 主角所在 = 定主角所在(parsed.世界.主角所在, oldData.世界.主角所在, Object.keys(regions), options.正文);
   return {
     ...oldData,
-    世界: { 时间: time, ...(主角所在 ? { 主角所在 } : {}), 氛围: 合并文本(parsed.世界.氛围, oldData.世界.氛围, '氛围'), 总览: 合并文本(parsed.世界.总览 ?? parsed.世界.大势, oldData.世界.总览, '总览') },
+    世界: { 时间: time, ...(主角所在 ? { 主角所在 } : {}), 氛围: 合并文本(parsed.世界.氛围, oldData.世界.氛围, '氛围') },
     地区: regions, 形势: trends, 暗线: seeds, 日程: occasions, 指标: metrics,
     事件: active, 已结束: ended, 组织: factions,
     小结: 文本(parsed.小结 ?? parsed.小小结),

@@ -145,13 +145,31 @@ const 历史年号元年: Readonly<Record<string, number>> = {
   同治: 1862, 光绪: 1875, 宣统: 1909, 民国: 1912,
 };
 
-const 年号纪年式 = /(?:([\u4e00-\u9fa5]{2,4}?))?([元正一二三四五六七八九十百零〇\d]{1,4})年[\s·\-/]*([正元腊冬一二三四五六七八九十\d]{1,2})月[\s·\-/]*(初?[一二三四五六七八九十廿卅\d]{1,3})[日号]/;
+const 年号纪年式 = /(?:([\u4e00-\u9fa5]{2,4}?))?([元正一二三四五六七八九十百零〇\d]{1,4})年([\s·\-/]*)([正元腊冬一二三四五六七八九十\d]{1,2})月([\s·\-/]*)(初?[一二三四五六七八九十廿卅\d]{1,3})([日号])/;
+
+const 中文数字字 = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'] as const;
+
+function 格式化中文小整数(n: number): string {
+  if (!Number.isInteger(n) || n <= 0 || n >= 1000) return String(n);
+  if (n < 10) return 中文数字字[n];
+  if (n < 20) return n === 10 ? '十' : `十${中文数字字[n % 10]}`;
+  if (n < 100) {
+    const 十 = Math.floor(n / 10);
+    const 个 = n % 10;
+    return `${中文数字字[十]}十${个 ? 中文数字字[个] : ''}`;
+  }
+  const 百 = Math.floor(n / 100);
+  const 余 = n % 100;
+  if (余 === 0) return `${中文数字字[百]}百`;
+  if (余 < 10) return `${中文数字字[百]}百零${中文数字字[余]}`;
+  return `${中文数字字[百]}百${格式化中文小整数(余)}`;
+}
 
 function 解析年号或中文日期匹配(match: RegExpExecArray): 日期值 | null {
   const 年号 = match[1] ?? '';
   const 年数 = 解析中文小整数(match[2]);
-  const 月数 = 解析中文小整数(match[3]);
-  const 日数 = 解析中文小整数(match[4]);
+  const 月数 = 解析中文小整数(match[4]);
+  const 日数 = 解析中文小整数(match[6]);
   if (年数 == null || 月数 == null || 日数 == null || 年数 <= 0) return null;
   let 公元年 = 年数;
   if (年号) {
@@ -170,6 +188,49 @@ function 解析年号或中文日期匹配(match: RegExpExecArray): 日期值 | 
     }
   }
   return 合法日期(公元年, 月数, 日数);
+}
+
+/**
+ * 将日期字符串中的年月日部分替换为新日期（保留原有历法风格、年号与时分后缀）：
+ *  - `2039年7月13日 09:00` → `2040年7月13日 09:00`
+ *  - `2039-07-13 09:00` → `2040-07-13 09:00`
+ *  - `开元二十二年十月二十五日 17:00` → `开元二十三年十月二十五日 17:00`
+ * 匹配不到可替换的日期片段时返回 null（绝不静默返回原串假装顺延成功）。
+ */
+export function 替换日期文本(原时间: string, 新日期: Date): string | null {
+  const 文 = String(原时间 ?? '');
+  const 年 = 新日期.getUTCFullYear();
+  const 月 = 新日期.getUTCMonth() + 1;
+  const 日 = 新日期.getUTCDate();
+  const cn = /(\d{4})年(\d{1,2})月(\d{1,2})([日号]?)/.exec(文);
+  if (cn) {
+    const 替换 = `${年}年${月}月${日}${cn[4] || '日'}`;
+    return `${文.slice(0, cn.index)}${替换}${文.slice(cn.index + cn[0].length)}`;
+  }
+  const iso = /(^|[^\d])(\d{4})([-/.])(\d{1,2})\3(\d{1,2})(?=[^\d]|$)/.exec(文);
+  if (iso) {
+    const 隔 = iso[3];
+    const 替换 = `${iso[1]}${年}${隔}${String(月).padStart(2, '0')}${隔}${String(日).padStart(2, '0')}`;
+    return `${文.slice(0, iso.index)}${替换}${文.slice(iso.index + iso[0].length)}`;
+  }
+  const era = 年号纪年式.exec(文);
+  if (era) {
+    const 原日期 = 解析年号或中文日期匹配(era);
+    const 原年数 = 解析中文小整数(era[2]);
+    if (!原日期 || 原年数 == null) return null;
+    const 新纪年 = 原年数 + (年 - 原日期.年);
+    if (新纪年 <= 0) return null;
+    const 阿拉伯年 = /^\d+$/.test(era[2]);
+    const 阿拉伯月 = /^\d+$/.test(era[4]);
+    const 阿拉伯日 = /^\d+$/.test(era[6]);
+    const 新年串 = 阿拉伯年 ? String(新纪年) : (新纪年 === 1 && era[2] === '元' ? '元' : 格式化中文小整数(新纪年));
+    const 新月串 = 阿拉伯月 ? String(月) : (月 === 1 && era[4] === '正' ? '正' : 格式化中文小整数(月));
+    const 带初 = era[6].startsWith('初');
+    const 新日串 = 阿拉伯日 ? String(日) : (带初 && 日 <= 10 ? `初${格式化中文小整数(日)}` : 格式化中文小整数(日));
+    const 替换 = `${era[1] ?? ''}${新年串}年${era[3]}${新月串}月${era[5]}${新日串}${era[7]}`;
+    return `${文.slice(0, era.index)}${替换}${文.slice(era.index + era[0].length)}`;
+  }
+  return null;
 }
 
 /**

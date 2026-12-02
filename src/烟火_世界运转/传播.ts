@@ -7,7 +7,8 @@
 // 只是**注入时的过滤**: 不改世界状态、不改事件档案、不进模型请求。
 // 生效条件(任一不满足, 公开摘要就按 v2.9.1 规则注入, 一个字都不变):
 //   设置「传播时滞」开着 · 本聊天选了传讯速度(不是"未选") · 主角所在已知 · 世界时间可解析。
-import type { WorldData, WorldEvent, 传讯速度 } from './schema';
+import type { WorldData, WorldEvent, 事件渠道, 传讯速度 } from './schema';
+import { 规范化渠道值 } from './schema';
 import { 解析日期 } from './时间校验';
 import { 归到地区 } from './世界数据';
 
@@ -53,18 +54,31 @@ export function 判地缘(event: Pick<WorldEvent, '地点'>, data: Pick<WorldDat
   const 地点 = String(event.地点 ?? '').trim();
   if (!地点) return '邻近';
   const 地区表 = data.地区 ?? {};
-  const 事件地区 = 归到地区(地点, Object.keys(地区表));
-  if (事件地区 && 事件地区 === 主角所在) return '本地';
+  const 全部地区名 = Object.keys(地区表);
+  const 事件地区 = 归到地区(地点, 全部地区名);
+  if (事件地区 && (事件地区 === 主角所在 || 属于本地({ 地点: 事件地区 }, 主角所在))) return '本地';
   const 目标名 = 事件地区 ?? 地点;
+  // ⚠ 不可按 `/` 拆：层级地区名本身含 `/`（如「河南府/东都洛阳」），按 `/` 拆会把地区名拦腰截断导致永远匹配不上。
   const 拆分邻近 = (值: unknown): string[] =>
-    String(值 ?? '').split(/[、,，/；;\s]+/).map(s => s.trim()).filter(Boolean);
-  const 所在地邻近 = 拆分邻近(地区表[主角所在]?.邻近地区);
-  if (所在地邻近.includes(目标名)) return '邻近';
-  if (事件地区 && 拆分邻近(地区表[事件地区]?.邻近地区).includes(主角所在)) return '邻近';
-  const 所在地关系 = String(地区表[主角所在]?.外部关系 ?? '').trim();
-  if (!所在地关系 && 所在地邻近.length === 0) return '邻近';
-  if (所在地关系.includes(目标名)) return '邻近';
-  if (事件地区 && String(地区表[事件地区]?.外部关系 ?? '').includes(主角所在)) return '邻近';
+    String(值 ?? '').split(/[、,，；;\r\n]+/).map(s => s.trim()).filter(Boolean);
+  // 同城各子片区（如「长安城/东市…」「长安城/西市…」「长安城/皇城…」）在对外邻接上视作同一主城，
+  // 避免主角同城换片区时，原本邻近的外州突然跳成「远方」。
+  const 同城片区 = 全部地区名.filter(名 => 名 === 主角所在 || 属于本地({ 地点: 名 }, 主角所在));
+  const 本地圈 = 同城片区.length ? 同城片区 : [主角所在];
+  const 本地邻近集 = new Set(本地圈.flatMap(名 => 拆分邻近(地区表[名]?.邻近地区)));
+  const 命中目标 = (名: string) => 名 === 目标名 || (!!事件地区 && 名 === 事件地区) || 属于本地({ 地点: 名 }, 目标名);
+  if ([...本地邻近集].some(命中目标)) return '邻近';
+  if (事件地区) {
+    const 对方邻近 = 拆分邻近(地区表[事件地区]?.邻近地区);
+    if (对方邻近.some(名 => 本地圈.some(本 => 名 === 本 || 属于本地({ 地点: 名 }, 本)))) return '邻近';
+  }
+  const 本地关系合集 = 本地圈.map(名 => String(地区表[名]?.外部关系 ?? '').trim()).filter(Boolean);
+  if (本地关系合集.length === 0 && 本地邻近集.size === 0) return '邻近';
+  if (本地关系合集.some(关 => 关.includes(目标名))) return '邻近';
+  if (事件地区) {
+    const 对方关系 = String(地区表[事件地区]?.外部关系 ?? '');
+    if (本地圈.some(本 => 对方关系.includes(本))) return '邻近';
+  }
   return '远方';
 }
 
@@ -83,16 +97,16 @@ export function 时滞天数(等级: 传播等级, 关系: 地缘关系, 速度:
   return 传讯时滞表[速度].全域;
 }
 
-const 公告渠道 = /告示|榜文|布告|公告|邸报|官报|通报|公文|报道|新闻|快讯|通告/;
-
 export interface 所闻 {
   /** 至少有一步已经传到 */
   到达: boolean;
   /** 传到的就是最近一次进展(可以照常写"当前") */
   最新: boolean;
   关系: 地缘关系;
-  /** 公告(官方/公开渠道, 且没有辗转) / 传言 */
+  /** 公告(官方/公开渠道, 且没有辗转) / 非公告 */
   公告: boolean;
+  /** 三档渠道性质(跨地辗转后降格为 风闻/传言) */
+  渠道性质: 事件渠道;
   /** 未到达时的原因: 传不到(超出传播范围) / 在途(还在传讯路上) */
   原因?: '传不到' | '在途';
   /** 仅 原因 === '在途' 时有值: 预计还需几个世界日传到主角所在地 */
@@ -120,11 +134,14 @@ export interface 传播上下文 {
 export function 推算所闻(event: WorldEvent, 上下文: 传播上下文): 所闻 {
   const 关系 = 判地缘(event, 上下文.data, 上下文.主角所在);
   const 时滞 = 时滞天数(实际传播(event), 关系, 上下文.速度);
-  const 公告 = 公告渠道.test(String(event.渠道 ?? ''));
-  if (时滞 == null) return { 到达: false, 最新: false, 关系, 公告, 原因: '传不到' };
+  const 原始渠道 = 规范化渠道值(event.渠道);
+  const 公告 = 原始渠道 === '公告';
+  if (时滞 == null) return { 到达: false, 最新: false, 关系, 公告, 渠道性质: 原始渠道, 原因: '传不到' };
   const 辗转 = 关系 !== '本地' && 时滞 > 0;
+  const 渠道性质: 事件渠道 = 辗转 ? '风闻' : 原始渠道;
+  const 有效公告 = 渠道性质 === '公告';
   const 最近天 = 解析日期(event.时间)?.天;
-  if (最近天 == null) return { 到达: true, 最新: true, 关系, 公告: 公告 && !辗转 };
+  if (最近天 == null) return { 到达: true, 最新: true, 关系, 公告: 有效公告, 渠道性质 };
 
   const 时刻 = [
     ...(event.演变 ?? []).map(步 => ({ 天: 解析日期(步.时间)?.天 ?? 最近天, 时间: 步.时间 || event.时间, 变化: 步.变化 })),
@@ -136,12 +153,12 @@ export function 推算所闻(event: WorldEvent, 上下文: 传播上下文): 所
     const 最早 = Math.min(...时刻.map(刻 => 刻.天));
     const 已过 = (上下文.今 - 最早) / 一日毫秒;
     const 预计剩余天数 = Math.max(1, Math.ceil(时滞 - 已过));
-    return { 到达: false, 最新: false, 关系, 公告, 原因: '在途', 预计剩余天数 };
+    return { 到达: false, 最新: false, 关系, 公告: 有效公告, 渠道性质, 原因: '在途', 预计剩余天数 };
   }
   const 听到 = 已到.reduce((甲, 乙) => (乙.天 > 甲.天 ? 乙 : 甲));
-  if (听到.天 >= 最晚) return { 到达: true, 最新: true, 关系, 公告: 公告 && !辗转 };
+  if (听到.天 >= 最晚) return { 到达: true, 最新: true, 关系, 公告: 有效公告, 渠道性质 };
   return {
-    到达: true, 最新: false, 关系, 公告: 公告 && !辗转,
+    到达: true, 最新: false, 关系, 公告: 有效公告, 渠道性质,
     听到时间: 听到.时间,
     // 不回退到 event.描述: 那是远方**此刻**的状况, 正是这里承诺不写的东西。
     // 旧快照里 变化 为空串的演变步会活下来(重建事件 只要求是字符串); 空就不写「当地所闻」那一行, 标题与时间仍在。

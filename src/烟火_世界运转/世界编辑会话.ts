@@ -1,5 +1,6 @@
 import { klona } from 'klona';
 import type { WorldData, WorldEvent, WorldFaction } from './schema';
+import { 规范化渠道值 } from './schema';
 import type { 世界数据环境, 变更返回 } from './世界数据变更';
 import { 保存世界概述, 保存世界条目, 保存事件, 保存组织 } from './世界数据变更';
 import type { 世界条目层 } from './世界字段表';
@@ -69,13 +70,12 @@ export interface 组织编辑会话 extends 会话骨架<WorldFaction, WorldFact
   目标: { 种类: '组织'; 名: string };
 }
 
-/** 世界概述(时间/主角所在/氛围/总览) */
+/** 世界概述(时间/主角所在/氛围) */
 export interface 世界概述 {
   时间: string;
   /** 主角此刻所在(v2.9.4 面板可改); 空 = 未知 */
   主角所在: string;
   氛围: string;
-  总览: string;
 }
 
 export interface 概述编辑会话 extends 会话骨架<世界概述, 世界概述 | null> {
@@ -111,9 +111,6 @@ export function 打开条目会话(数据: WorldData, 层: 世界条目层, 键 
     const 初始 = 名字字段 ? 名 : (原条目 || !f.枚举 ? '' : String(f.枚举[0]));
     fields[f.键] = String(原条目?.[f.键] ?? 初始);
   }
-  if (层 === '地区') {
-    fields['邻近地区'] = String(原条目?.['邻近地区'] ?? '');
-  }
   const 草稿: 条目草稿 = { layer: 层, key: 名, fields };
   return {
     目标: { 种类: '条目', 层, 键: 名 },
@@ -125,11 +122,12 @@ export function 打开条目会话(数据: WorldData, 层: 世界条目层, 键 
 
 /** 打开一条事件: 基准是点开那一刻的原值, 提交时按 id 回到数据仓里认(老快照没 id 时由那道门按标题兜底) */
 export function 打开事件会话(事件: WorldEvent): 事件编辑会话 {
+  const 规范化 = { ...klona(事件), 渠道: 规范化渠道值(事件.渠道) };
   return {
     目标: { 种类: '事件', id: 文本(事件.id) },
     基准: klona(事件),
-    原稿: klona(事件),
-    草稿: klona(事件),
+    原稿: klona(规范化),
+    草稿: klona(规范化),
   };
 }
 
@@ -146,13 +144,12 @@ export function 打开组织会话(数据: WorldData, 名: string): 组织编辑
   };
 }
 
-/** 打开世界概述(时间/主角所在/氛围/总览) */
+/** 打开世界概述(时间/主角所在/氛围) */
 export function 打开概述会话(数据: WorldData): 概述编辑会话 {
   const 原: 世界概述 = {
     时间: 数据.世界.时间,
     主角所在: 数据.世界.主角所在 ?? '',
     氛围: 数据.世界.氛围,
-    总览: 数据.世界.总览,
   };
   return {
     目标: { 种类: '概述' },

@@ -35,12 +35,21 @@ export interface 彼方人物公域条 {
   进行中事务?: string[];
 }
 
+export interface 彼方已故人物条 {
+  名: string;
+  介绍?: string;
+  死亡时间?: string;
+  死亡原因?: string;
+}
+
 export interface 彼方公域切片 {
   /** 快照所在的楼层号（仅作诊断日志用, 不进提示词, 也不当时间用） */
   楼层: number;
   条目: 彼方人物公域条[];
   /** 超过 联动人数上限 被按优先级省去的人物数 */
   省略人数?: number;
+  /** 彼方快照中已确认死亡的角色（零截断保留，用于防止烟火将已故人物写活） */
+  已故人物?: 彼方已故人物条[];
 }
 
 type 只读联动宿主 = Pick<Host, 'vars' | 'chat'>;
@@ -127,11 +136,25 @@ export function 提取彼方公域切片(载荷: Record<string, any> | null | un
   }
 
   const 候选: Array<{ 条: 彼方人物公域条; 分: number; 提及层: number; 序: number }> = [];
+  const 已故人物: 彼方已故人物条[] = [];
   for (let 序 = 0; 序 < 顺序名.length; 序++) {
     const 名 = 顺序名[序];
     const 卡 = npcMap[名];
     if (!卡 || typeof 卡 !== 'object' || Array.isArray(卡)) continue;
-    if (净文本(卡['休眠']) === '是') continue;
+    if (净文本(卡['已故']) === '是') {
+      const 介绍 = 净文本(卡['身份锚点']) || 净文本(卡['外貌印象']);
+      const 死亡时间 = 净文本(卡['死亡时间']);
+      const 死亡原因 = 净文本(卡['死亡原因']);
+      已故人物.push({
+        名,
+        ...(介绍 ? { 介绍 } : {}),
+        ...(死亡时间 ? { 死亡时间 } : {}),
+        ...(死亡原因 ? { 死亡原因 } : {}),
+      });
+      continue;
+    }
+    const 休眠态 = 净文本(卡['休眠']);
+    if (休眠态 === '是' || 休眠态 === '自动') continue;
     const 身份锚点 = 净文本(卡['身份锚点']);
     const 位置 = 净文本(卡['位置']);
     const 当前目标 = 净文本(卡['当前目标']);
@@ -140,7 +163,7 @@ export function 提取彼方公域切片(载荷: Record<string, any> | null | un
     if (!身份锚点 && !位置 && !当前目标 && !暗中打算 && !进行中事务.length)
       continue;
     const 名词 = String(主角名 ?? '').trim();
-    const 沾主角私事 = (s: string) => !!(s && ((名词 && 名词.length >= 2 && s.includes(名词)) || /黄小郎君|黄郎君|买婢女|引客钱|上房赁出/.test(s)));
+    const 沾主角私事 = (s: string) => !!(s && 名词 && 名词.length >= 2 && s.includes(名词));
     const 目标分 = 当前目标 ? (沾主角私事(当前目标) ? 5 : 20) : 0;
     const 打算分 = 暗中打算 ? (沾主角私事(暗中打算) ? 20 : 100) : 0;
     const 分 = 打算分 + (进行中事务.length ? 50 : 0) + 目标分;
@@ -160,33 +183,60 @@ export function 提取彼方公域切片(载荷: Record<string, any> | null | un
     });
   }
 
-  if (!候选.length) return null;
+  if (!候选.length && !已故人物.length) return null;
   // 按公共动向权重排在前面（有暗中打算 / 进行中事务 / 目标的人物优先），同分按最近提及楼层与原顺序排
   候选.sort((a, b) => b.分 - a.分 || b.提及层 - a.提及层 || a.序 - b.序);
   const 省略人数 = Math.max(0, 候选.length - 联动人数上限);
   const 条目 = 候选.slice(0, 联动人数上限).map(x => x.条);
   const 楼层 = typeof 载荷.楼层 === 'number' && Number.isFinite(载荷.楼层) ? 载荷.楼层 : -1;
-  return { 楼层, 条目, ...(省略人数 > 0 ? { 省略人数 } : {}) };
+  return {
+    楼层,
+    条目,
+    ...(省略人数 > 0 ? { 省略人数 } : {}),
+    ...(已故人物.length ? { 已故人物 } : {}),
+  };
 }
 
 /**
- * 格式化给烟火模型看的紧凑只读文本；无有效人物时返回空串（让条件段整段消失）。
+ * 格式化给烟火模型看的紧凑只读文本；无有效活跃人物且无已故人物时返回空串（让条件段整段消失）。
  */
 export function 格式化彼方公域切片(切片: 彼方公域切片 | null | undefined): string {
-  if (!切片 || !切片.条目.length) return '';
-  const 行们 = 切片.条目.map(项 => {
-    const 段: string[] = [项.名];
-    if (项.身份锚点) 段.push(`身份：${项.身份锚点}`);
-    if (项.位置) 段.push(`位置：${项.位置}`);
-    if (项.当前目标) 段.push(`当前目标：${项.当前目标}`);
-    if (项.暗中打算) 段.push(`暗中打算（未公开）：${项.暗中打算}`);
-    if (项.进行中事务?.length) 段.push(`进行中事务：${项.进行中事务.join('；')}`);
-    return `- ${段.join('｜')}`;
-  });
-  if (切片.省略人数 && 切片.省略人数 > 0) {
-    行们.push(`（其余 ${切片.省略人数} 名暂无明显公共动向的人物已省略）`);
+  if (!切片) return '';
+  const 有活跃 = Array.isArray(切片.条目) && 切片.条目.length > 0;
+  const 已故列表 = Array.isArray(切片.已故人物) ? 切片.已故人物 : [];
+  if (!有活跃 && !已故列表.length) return '';
+
+  const 块们: string[] = [];
+  if (有活跃) {
+    const 行们 = 切片.条目.map(项 => {
+      const 段: string[] = [项.名];
+      if (项.身份锚点) 段.push(`身份：${项.身份锚点}`);
+      if (项.位置) 段.push(`位置：${项.位置}`);
+      if (项.当前目标) 段.push(`当前目标：${项.当前目标}`);
+      if (项.暗中打算) 段.push(`暗中打算（未公开）：${项.暗中打算}`);
+      if (项.进行中事务?.length) 段.push(`进行中事务：${项.进行中事务.join('；')}`);
+      return `- ${段.join('｜')}`;
+    });
+    if (切片.省略人数 && 切片.省略人数 > 0) {
+      行们.push(`（其余 ${切片.省略人数} 名暂无明显公共动向的人物已省略）`);
+    }
+    块们.push(行们.join('\n'));
   }
-  return 行们.join('\n');
+
+  if (已故列表.length) {
+    const 已故行们: string[] = [
+      '【彼方已故人物·以下角色已确认死亡，推演世界事件时严禁当作在世角色写入行动或登场】',
+    ];
+    for (const 亡 of 已故列表) {
+      const 介绍 = 亡.介绍 || '未记录';
+      const 死时 = 亡.死亡时间 || '未记录';
+      const 死因 = 亡.死亡原因 || '未记录';
+      已故行们.push(`- 名字：${亡.名}｜介绍：${介绍}｜死亡时间：${死时}｜死亡原因：${死因}`);
+    }
+    块们.push(已故行们.join('\n'));
+  }
+
+  return 块们.join('\n\n');
 }
 
 /**

@@ -20,12 +20,17 @@ export interface 提示条配色 {
   border?: string;
   text?: string;
   accent?: string;
+  /** 修订标记实心三角里的数字色（荧光笔 / 红笔底上的字）。只有开了 修订标记 的项目用得到 */
+  onAccent?: string;
   errorBg?: string;
   errorBorder?: string;
   errorText?: string;
 }
 
 export type 配色键 = keyof 提示条配色;
+
+/** 必填的 7 项（onAccent 是修订标记才需要的第 8 项, 不传的项目不必补） */
+type 必填配色键 = Exclude<配色键, 'onAccent'>;
 
 /**
  * 外观: 只影响"长什么样", 不影响定位 / 堆叠 / 计时 / 层级。
@@ -52,6 +57,11 @@ export interface 提示条外观 {
   错误动画?: string;
   /** 退场动画, 默认 '<前缀>ToastOut .2s ease forwards' */
   退场动画?: string;
+  /**
+   * 修订标记（剧情导演用）：左侧标记从「圆点 / 叹号」换成**带递增修订号的三角**，
+   * 标题独占一行、正文降一号，底部多一条随停留时间走完的细线。不传 = 逐字保持原样。
+   */
+  修订标记?: boolean;
 }
 
 
@@ -59,9 +69,9 @@ export interface 提示条配置 {
   /** 元素 id 与 CSS 动画名的前缀: 'bf' / 'yh' / 'dj' */
   前缀: string;
   /** 7 项配色对应的 CSS 变量名(取各项目 theme.ts 的 弹窗变量) */
-  配色变量: Record<配色键, string>;
+  配色变量: Record<必填配色键, string> & Partial<Record<'onAccent', string>>;
   /** 变量还没被 setToastColors 设上时的兜底色(逐项目保留各自现值) */
-  配色兜底: Record<配色键, string>;
+  配色兜底: Record<必填配色键, string> & Partial<Record<'onAccent', string>>;
   /** 左边框的严重度色。error 这一项是**左边框**用的颜色; 标记点(圆点/叹号)的 error 一律走 配色变量.errorBorder */
   严重度色: Record<ToastType, string>;
   /** 球的半径(锚点 x,y 是球心): 贴球定位按它让开, 即 悬浮球直径/2 */
@@ -118,6 +128,9 @@ export function 建提示条(配置: 提示条配置): 提示条出口 {
   const 字体 = 外观.字体 ?? '"Segoe UI","Microsoft YaHei",sans-serif';
   const 错误整块换色 = 外观.错误整块换色 !== false;
   const 错误大标记 = 外观.错误大标记 !== false;
+  const 修订标记 = 外观.修订标记 === true;
+  /** 修订号: 每条 +1（只给开了修订标记的项目用） */
+  let 修订号 = 0;
 
   /** 面板开着时压住提示条; 攒下来的按原顺序在关面板时补发(上限防止攒一整局) */
   let 抑制 = false;
@@ -139,6 +152,7 @@ export function 建提示条(配置: 提示条配置): 提示条出口 {
     `border:1px solid ${取色('border')};color:${取色('text')};font:12px/1.6 ${字体};` +
     `box-shadow:${阴影};pointer-events:auto;cursor:pointer;max-width:100%;` +
     'max-height:50vh;overflow:auto;white-space:pre-wrap;word-break:break-word;' +
+    (修订标记 ? 'position:relative;' : '') +
     `animation:${入场动画};`;
 
   /** 错误弹窗加重: 红底红边 + 晃动(弹出动画结束后接一段抖动) */
@@ -148,17 +162,26 @@ export function 建提示条(配置: 提示条配置): 提示条出口 {
       `animation:${错误动画};`
     : `animation:${错误动画};`;
 
-  const 类型样式: Record<ToastType, string> = {
-    success: `border-left:${边线宽}px solid ${严重度色.success};`,
-    info: `border-left:${边线宽}px solid ${严重度色.info};`,
-    warning: `border-left:${边线宽}px solid ${严重度色.warning};`,
-    error: 错误样式 + `border-left:${边线宽}px solid ${严重度色.error};`,
-  };
+  // 修订标记下不画左边线：严重度由三角的颜色与填充承担（成功 = 实心荧光笔，警告 = 红笔描边，错误 = 整块换色）
+  const 类型样式: Record<ToastType, string> = 修订标记
+    ? {
+        success: '',
+        info: '',
+        warning: `border-color:${取色('errorBorder')};`,
+        error: 错误样式,
+      }
+    : {
+        success: `border-left:${边线宽}px solid ${严重度色.success};`,
+        info: `border-left:${边线宽}px solid ${严重度色.info};`,
+        warning: `border-left:${边线宽}px solid ${严重度色.warning};`,
+        error: 错误样式 + `border-left:${边线宽}px solid ${严重度色.error};`,
+      };
 
   const 关键帧 = [
     `@keyframes ${前缀}ToastIn{from{opacity:0;transform:translateX(12px) scale(.92)}to{opacity:1;transform:none}}`,
     `@keyframes ${前缀}ToastOut{to{opacity:0;transform:translateX(12px) scale(.96)}}`,
     `@keyframes ${前缀}ToastShake{0%,100%{transform:none}20%{transform:translateX(-6px)}40%{transform:translateX(6px)}60%{transform:translateX(-4px)}80%{transform:translateX(4px)}}`,
+    `@keyframes ${前缀}ToastLife{to{transform:scaleX(0)}}`,
     `@media (prefers-reduced-motion: reduce){#${堆栈ID} > *{animation-duration:.01ms !important;}}`,
   ].join('');
 
@@ -255,6 +278,36 @@ export function 建提示条(配置: 提示条配置): 提示条出口 {
     return mark;
   }
 
+  /** 修订标记: 三角里带递增的修订号（成功 / 错误实心, 警告与普通档只描边） */
+  function 造修订标记(doc: Document, type: ToastType): HTMLElement {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = doc.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 22 20');
+    svg.setAttribute('width', '22');
+    svg.setAttribute('height', '20');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.style.cssText = 'flex:none;margin-top:1px;';
+    const 实心 = type === 'success' || type === 'error';
+    const 色 = type === 'success' ? 取色('accent') : type === 'info' ? 取色('border') : 取色('errorBorder');
+    const 三角 = doc.createElementNS(NS, 'path');
+    三角.setAttribute('d', 'M11 1.5 20.5 18.5h-19Z');
+    三角.setAttribute('fill', 实心 ? 色 : 'none');
+    三角.setAttribute('stroke', 色);
+    三角.setAttribute('stroke-width', '1.2');
+    三角.setAttribute('stroke-linejoin', 'round');
+    const 号 = doc.createElementNS(NS, 'text');
+    号.setAttribute('x', '11');
+    号.setAttribute('y', '16.5');
+    号.setAttribute('text-anchor', 'middle');
+    号.setAttribute('font-size', '8.5');
+    号.setAttribute('font-weight', '600');
+    号.setAttribute('font-family', 'ui-monospace,Consolas,monospace');
+    号.setAttribute('fill', 实心 ? 取色('onAccent') : 取色('text'));
+    号.textContent = String(++修订号);
+    svg.append(三角, 号);
+    return svg as unknown as HTMLElement;
+  }
+
   /** 撤掉屏幕上现有的所有条(不留退场动画: 面板要开了, 越干脆越好) */
   function 撤掉屏幕上的条() {
     const doc = 取父文档();
@@ -289,16 +342,32 @@ export function 建提示条(配置: 提示条配置): 提示条出口 {
     const stack = 确保堆栈(doc);
     const el = doc.createElement('div');
     el.style.cssText = 基础样式 + 类型样式[type];
-    el.append(造标记(doc, type));
+    el.append(修订标记 ? 造修订标记(doc, type) : 造标记(doc, type));
     const body = doc.createElement('span');
+    if (修订标记) body.style.cssText = 'display:flex;flex-direction:column;gap:1px;min-width:0;';
     if (title) {
       const label = doc.createElement('b');
-      label.style.cssText = 'font-weight:600;margin-right:6px;';
+      label.style.cssText = 修订标记 ? 'font-weight:600;' : 'font-weight:600;margin-right:6px;';
       label.textContent = title;
       body.append(label);
     }
-    body.append(doc.createTextNode(message));
+    if (修订标记) {
+      const msg = doc.createElement('span');
+      msg.style.cssText = 'font-size:11.5px;opacity:.85;';
+      msg.textContent = message;
+      body.append(msg);
+    } else {
+      body.append(doc.createTextNode(message));
+    }
     el.append(body);
+    if (修订标记) {
+      // 底部细线：随停留时间走完，回答「它还要挂多久」
+      const life = doc.createElement('i');
+      life.style.cssText =
+        `position:absolute;left:0;bottom:0;height:1px;width:100%;background:${取色('border')};` +
+        `transform-origin:left;animation:${前缀}ToastLife ${停留时长[type]}ms linear forwards;`;
+      el.append(life);
+    }
     el.addEventListener('click', () => 退场(el, timer));
     stack.appendChild(el);
     const timer = setTimeout(() => 退场(el, timer), 停留时长[type]);

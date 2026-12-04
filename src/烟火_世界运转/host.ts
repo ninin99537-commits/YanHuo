@@ -188,8 +188,14 @@ function createTavernHost(): Host {
             expand: text => substitudeMacros(text),
         },
         ejs: {
-            prepareContext: () => EjsTemplate.prepareContext(),
+            prepareContext: async () => {
+                if (typeof EjsTemplate === 'undefined' || typeof EjsTemplate.prepareContext !== 'function')
+                    throw Error('EjsTemplate 尚未就绪或未安装');
+                return await EjsTemplate.prepareContext();
+            },
             evaluate: async (text, env) => {
+                if (typeof EjsTemplate === 'undefined')
+                    return null;
                 // 插件真实导出是 evalTemplate(驼峰), 类型声明却写成了 evaltemplate(全小写);
                 // 用错拼写会拿到 undefined, 静默失败。两种都认, 优先驼峰。
                 const 插件 = EjsTemplate as unknown as { evalTemplate?: (code: string, context?: Record<string, any>) => Promise<string> };
@@ -200,7 +206,11 @@ function createTavernHost(): Host {
                     return null;
                 return await evalFn.call(EjsTemplate, text, env);
             },
-            syntaxError: text => EjsTemplate.getSyntaxErrorInfo(text),
+            syntaxError: async text => {
+                if (typeof EjsTemplate === 'undefined' || typeof EjsTemplate.getSyntaxErrorInfo !== 'function')
+                    return '';
+                return await EjsTemplate.getSyntaxErrorInfo(text);
+            },
         },
         acu: {
             // ACU 把 API 挂在酒馆页面的 window 上(脚本跑在自己的 iframe 里, 所以要问 parent),

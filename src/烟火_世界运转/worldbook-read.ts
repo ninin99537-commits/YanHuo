@@ -54,16 +54,112 @@ const SELF_EXCLUDE_MARKS = [
 /** AM 编码的合法形态: AM + 4 位以上数字(与 剧情导演/记忆检索 同一套契约) */
 const AM正则 = /AM\d{4,}/gi;
 
+/** 模板环境初始化瞬态失败时的默认退避等待序列（毫秒）：首次 + 3 次重试，共 4 次尝试 */
+const 默认模板重试等待毫秒 = [500, 1000, 1500] as const;
+
+function 抛出取消错误(): never {
+    const error = Error('本轮已取消，中止世界书读取');
+    error.name = '失效推进';
+    throw error;
+}
+
+async function 等或取消(ms: number, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted)
+        抛出取消错误();
+    if (!(ms > 0))
+        return;
+    await new Promise<void>((resolve, reject) => {
+        const onAbort = () => {
+            clearTimeout(timer);
+            const error = Error('本轮已取消，中止世界书读取');
+            error.name = '失效推进';
+            reject(error);
+        };
+        const timer = setTimeout(() => {
+            signal?.removeEventListener('abort', onAbort);
+            resolve();
+        }, ms);
+        signal?.addEventListener('abort', onAbort, { once: true });
+    });
+    if (signal?.aborted)
+        抛出取消错误();
+}
+
+/** 关键词命中（内置激活兜底用）：正则 key 直接 test；字符串 key 按大小写不敏感包含匹配 */
+function 关键词命中(text: string, key: unknown): boolean {
+    if (key instanceof RegExp) {
+        try {
+            return key.test(text);
+        }
+        catch {
+            return false;
+        }
+    }
+    const 词 = String(key ?? '').trim();
+    if (!词)
+        return false;
+    return text.toLowerCase().includes(词.toLowerCase());
+}
+
+/** 提取条目的全部绿灯关键词（兼容 getWorldbook 的 strategy.keys 与激活数据的 key） */
+function 提取关键词列表(entry: any): unknown[] {
+    const out: unknown[] = [];
+    const 追加 = (value: unknown) => {
+        if (value === undefined || value === null)
+            return;
+        if (Array.isArray(value)) {
+            for (const item of value)
+                追加(item);
+        }
+        else {
+            out.push(value);
+        }
+    };
+    追加(entry?.strategy?.keys);
+    追加(entry?.key);
+    return out;
+}
+
+/**
+ * 内置激活（兜底）：EjsTemplate 未就绪或缺少 getWorldInfoActivatedData 时使用。
+ * 收录蓝灯常驻 + 绿灯关键词命中条目，跳过禁用/空内容/向量化条目；
+ * 条目求值仍沿用后续严格管线（含 <% %> 且无模板环境时跳过整条，避免泄露未求值模板）。
+ */
+async function 内置激活(name: string, scanText: string, 全书缓存: Map<string, any[] | null>): Promise<any[]> {
+    let entries: any[] | null;
+    if (全书缓存.has(name)) {
+        entries = 全书缓存.get(name) ?? null;
+    }
+    else {
+        entries = (await useHost().worldbook.entries(name)) || [];
+        全书缓存.set(name, entries);
+    }
+    if (!entries)
+        return [];
+    return entries.filter((entry) => {
+        if (!entry || entry.disable === true || entry.enabled === false || !entry.content)
+            return false;
+        const 类型 = entry.strategy?.type;
+        if (类型 === 'vectorized')
+            return false;
+        if (类型 === 'constant' || entry.constant === true)
+            return true;
+        return 提取关键词列表(entry).some(key => 关键词命中(scanText, key));
+    });
+}
+
 /** 共用求值器要的平台能力与文案: 能力全部从 host 接缝接上(那个 module 自己不碰平台) */
-function 烟火求值环境(选项: { 严格模式: boolean; 禁用缓存: boolean }): 求值环境 {
+function 烟火求值环境(选项: { 严格模式: boolean; 禁用缓存: boolean; 记初始化失败?: (原因: string) => void }): 求值环境 {
     return {
         文案: {
             名字: '烟火',
-            // 下面两条诊断措辞(半角括号、没有"数据行数"后缀)与"EJS 环境初始化失败不说"
-            // 都是烟火现行行为, 照抄; 与彼方那份不同, 不在这里统一。
             缺表: (缺失, 可用) => `[烟火] 世界书 <if cell:> 引用的表未找到: ${缺失}(可用表: ${可用 || '(无)'})`,
             查值失败: (原因, 表名, 行名, 列名, 表头) => `[烟火] <if cell:> 查值失败(${原因}): ${表名}/${行名}/${列名}\n  该表实际表头: ${表头}`,
-            环境初始化失败: () => null,
+            环境初始化失败: error => {
+                const 原因 = error instanceof Error ? error.message : String(error);
+                选项.记初始化失败?.(原因);
+                return `[烟火] EJS 模板环境初始化失败: ${原因}`;
+            },
         },
         取ACU表格: () => useHost().acu.tables(),
         准备EJS模板环境: () => useHost().ejs.prepareContext(),
@@ -97,6 +193,10 @@ export interface WorldbookReadOptions {
     严格?: boolean;
     /** 不复用也不写入上轮的 ACU/EJS 缓存。默认 **true**(烟火每轮重新读)。 */
     禁用缓存?: boolean;
+    /** 取消信号：用户中断/切聊天/删楼时立刻打断模板环境重试等待 */
+    signal?: AbortSignal;
+    /** 模板环境瞬态不可用时的重试退避等待序列（毫秒）；默认 `[500, 1000, 1500]` */
+    模板重试等待毫秒?: readonly number[];
 }
 
 /** 一条被读到的世界书条目: 来源与正文都完整, 便于回溯源 */
@@ -278,7 +378,14 @@ async function 取uid(
 export async function getActiveWorldbookBundle(scanText: string, options: WorldbookReadOptions = {}): Promise<世界书包> {
     const 严格 = options.严格 !== false;
     const 禁用缓存 = options.禁用缓存 !== false;
-    const 环境 = 烟火求值环境({ 严格模式: 严格, 禁用缓存 });
+    let 最后错误原因 = '';
+    const 环境 = 烟火求值环境({
+        严格模式: 严格,
+        禁用缓存,
+        记初始化失败: 原因 => {
+            最后错误原因 = 原因;
+        },
+    });
     const warnings: string[] = [];
     const entries: 世界书条目来源[] = [];
     // 排除名单: 标题/备注里含这些字就排除(不分大小写, 判定与彼方/导演共用 共用/世界书排除.ts);
@@ -294,16 +401,35 @@ export async function getActiveWorldbookBundle(scanText: string, options: Worldb
     const 被排除AM = new Set<string>();
     const names = 收集书名(!!options.includeGlobal);
     if (names.length === 0) return 空包(warnings);
-    // EJS 模板环境提供 getWorldInfoActivatedData(主 AI 的世界书激活逻辑), 同时复用于 EJS 渲染
-    const env: any = await 取EJS模板环境(环境);
-    if (!env || typeof env.getWorldInfoActivatedData !== 'function') {
-        console.warn('[烟火] 模板环境不可用, 跳过世界书读取');
-        warnings.push('模板环境不可用(提示词模板语法插件缺失或版本不符): 本轮一条世界书条目都没读到');
-        return 空包(warnings, names);
+    // EJS 模板环境提供 getWorldInfoActivatedData(主 AI 的世界书激活逻辑), 同时复用于 EJS 渲染;
+    // 首轮自动推进时外部插件可能尚未完成初始化，做短退避重试（可被 signal 立即打断）。
+    const 等待序列 = options.模板重试等待毫秒 ?? 默认模板重试等待毫秒;
+    let env: any = null;
+    for (let attempt = 0; attempt <= 等待序列.length; attempt++) {
+        if (options.signal?.aborted)
+            抛出取消错误();
+        env = await 取EJS模板环境(环境);
+        if (env && typeof env.getWorldInfoActivatedData === 'function') {
+            if (attempt > 0)
+                console.info(`[烟火] 模板环境在第 ${attempt} 次重试后就绪`);
+            break;
+        }
+        if (env && !最后错误原因)
+            最后错误原因 = 'EjsTemplate 缺少 getWorldInfoActivatedData（插件版本过旧或未完成初始化）';
+        if (attempt < 等待序列.length)
+            await 等或取消(等待序列[attempt], options.signal);
     }
-    // 1. 收集各世界书的激活条目(用酒馆主 AI 的激活机制)
+    const 主AI可用 = Boolean(env && typeof env.getWorldInfoActivatedData === 'function');
+    const 激活环境 = 主AI可用 ? env : null;
+    if (!主AI可用) {
+        const 原因补充 = 最后错误原因 ? `（原因: ${最后错误原因}）` : '';
+        console.warn(`[烟火] 模板环境不可用${原因补充}，已改用内置激活兜底（蓝灯常驻 + 绿灯关键词）`);
+        warnings.push(`模板环境不可用${原因补充}：已改用内置激活兜底（蓝灯常驻 + 绿灯关键词，含 EJS 模板的条目在严格模式下将跳过）`);
+    }
+    // 1. 收集各世界书的激活条目(优先用酒馆主 AI 激活机制，不可用时退回内置激活兜底)
     const 扫描书: string[] = [];
     const 激活: { 书名: string; entry: any; 仅设定?: boolean }[] = [];
+    const 全书缓存 = new Map<string, any[] | null>();
     // 过滤掉正文中已出现的实体词：全部已覆盖时跳过第二次整本世界书激活（省 ~150ms 主线程阻塞）
     const 扫描正文小写 = String(scanText ?? '').toLowerCase();
     const 实体扫描文本 = String(options.extraFactsScanText ?? '')
@@ -317,14 +443,16 @@ export async function getActiveWorldbookBundle(scanText: string, options: Worldb
         扫描书.push(name);
         let activated: any[];
         try {
-            activated = (await env.getWorldInfoActivatedData(name, scanText)) || [];
+            activated = 主AI可用
+                ? ((await env.getWorldInfoActivatedData(name, scanText)) || [])
+                : await 内置激活(name, scanText, 全书缓存);
         }
         catch (error) {
             warnings.push(`「${name}」的激活查询失败(${error instanceof Error ? error.message : String(error)}): 这本世界书本轮没有参与`);
             continue;
         }
         for (const entry of activated) {
-            if (!entry || entry.disable || !entry.content)
+            if (!entry || entry.disable || entry.enabled === false || !entry.content)
                 continue;
             if (isExcluded(entry)) {
                 排除挡掉.push(条目标签(entry));
@@ -337,9 +465,11 @@ export async function getActiveWorldbookBundle(scanText: string, options: Worldb
         // 世界实体反哺绿灯设定：只吸收非 AM 记忆的纯设定条目，且失败不阻断本轮
         if (实体扫描文本) {
             try {
-                const extraActivated = (await env.getWorldInfoActivatedData(name, 实体扫描文本)) || [];
+                const extraActivated = 主AI可用
+                    ? ((await env.getWorldInfoActivatedData(name, 实体扫描文本)) || [])
+                    : await 内置激活(name, 实体扫描文本, 全书缓存);
                 for (const entry of extraActivated) {
-                    if (!entry || entry.disable || !entry.content)
+                    if (!entry || entry.disable || entry.enabled === false || !entry.content)
                         continue;
                     if (取AM关键词(entry).length > 0)
                         continue;
@@ -375,10 +505,17 @@ export async function getActiveWorldbookBundle(scanText: string, options: Worldb
     const ctx = await 组装求值上下文(scanText, 收集表格名(去重后.map(item => String(item.entry.content)), 严格), 环境);
     // 4. 逐条求值并记录来源(顺带提示哪些条目引用了不存在的表)
     const loggedMissingTables = new Set<string>();
-    const 全书缓存 = new Map<string, any[] | null>();
     const 跳过AM = new Set<string>();
     for (const { 书名, entry, AM } of 去重后) {
-        const label = typeof entry.comment === 'string' && entry.comment ? entry.comment : entry.key ? (Array.isArray(entry.key) ? entry.key.join('、') : entry.key) : '(未命名条目)';
+        const label = typeof entry.comment === 'string' && entry.comment
+            ? entry.comment
+            : typeof entry.name === 'string' && entry.name
+                ? entry.name
+                : entry.key
+                    ? (Array.isArray(entry.key) ? entry.key.join('、') : entry.key)
+                    : Array.isArray(entry.strategy?.keys) && entry.strategy.keys.length > 0
+                        ? entry.strategy.keys.map((k: unknown) => String(k)).join('、')
+                        : '(未命名条目)';
         for (const table of 收集表格名([entry.content], 严格)) {
             if (!ctx.sheets.some(s => s.name === table) && !loggedMissingTables.has(table)) {
                 loggedMissingTables.add(table);
@@ -389,7 +526,7 @@ export async function getActiveWorldbookBundle(scanText: string, options: Worldb
         const uid = await 取uid(书名, entry, 严格, warnings, 全书缓存);
         const needsEjs = String(entry.content).includes('<%');
         try {
-            const text = await 求值条目文本(entry.content, ctx, needsEjs ? env : null, label);
+            const text = await 求值条目文本(entry.content, ctx, needsEjs ? 激活环境 : null, label);
             if (!text.trim())
                 continue; // 求值后为空(条件不命中/只有空白): 与现行一致, 不占位
             entries.push({

@@ -142,7 +142,7 @@ export async function updateWorld(force = false): Promise<推进结果> {
     stage = '世界书读取';
     const books = settings.运转.读取世界书 ? await getActiveWorldbookBundle(input.scanText, {
       excludeNames: settings.运转.世界书排除, includeGlobal: settings.运转.读取全局世界书, expectedAM: recalled,
-      extraFactsScanText: 收集世界实体扫描词(data),
+      extraFactsScanText: 收集世界实体扫描词(data), signal,
     }) : null;
     check();
     // 到期掷骰(v2.9.3): 请求前掷一次, 三次原样重试发的是同一份请求, 结果天然一致。

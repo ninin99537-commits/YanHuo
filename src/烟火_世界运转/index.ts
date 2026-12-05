@@ -8,10 +8,16 @@ import { useHost } from './host';
 import { 有世界数据 } from './世界数据';
 import { 版本标签 } from './版本';
 import { createTextFilter } from '../共用/楼层标签过滤';
+import { 设提示条模式, 重置提示条状态 } from './toast';
 import './悬浮球界面';
 
 setActivePinia(pinia);
 captureConsole();
+try {
+  设提示条模式(getSettings().运转.提示条模式);
+} catch {
+  // 酒馆 API 未就绪时保持默认档，后续推进前会再同步
+}
 
 let epoch = 0;
 let busy = false;
@@ -46,12 +52,19 @@ async function reloadAndSync() {
 function handleChatChanged() {
   invalidateWork();
   clearPendingRefresh();
+  重置提示条状态();
+  try {
+    设提示条模式(getSettings().运转.提示条模式);
+  } catch {
+    // 忽略
+  }
   useDebugStore().clear();
   useDebugStore().恢复();
   reloadAndSync().catch(error => console.error('[烟火] 切聊天重载失败:', error));
 }
 function refreshAfterFloorChange() {
   invalidateWork();
+  重置提示条状态();
   reloadAndSync().catch(error => console.error('[烟火] 删楼/切分支后重载失败:', error));
 }
 async function runLatest() {

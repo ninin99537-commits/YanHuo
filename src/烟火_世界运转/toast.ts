@@ -8,14 +8,41 @@
 // 但不再晃动、也不用大叹号: 四档同一颗小圆点, 只靠颜色和底色区分(安静是常态, 错误要醒目而不是吓人)。
 //
 // 跨 document: 提示条画在酒馆父页面上, 元素按 `yh-` 前缀取名, 与彼方的 `bf-` 互不冲突。
-import { 建提示条 } from '../共用/提示条';
-import type { ToastType, 提示条配色 } from '../共用/提示条';
+import { 建提示条, 提示条模式列表, 提示条模式默认, 放行提示条 } from '../共用/提示条';
+import type { ToastType, 提示条模式, 提示条配色, 提示条状态事件 } from '../共用/提示条';
 import { 层序, 弹窗兜底配色, 弹窗变量, 悬浮球直径, 深色 } from './主题';
 
-export type { ToastType };
+export type { ToastType, 提示条模式, 提示条状态事件 };
+export { 提示条模式列表, 提示条模式默认 };
 
 /** 面板配色(可选给, 没给的项用兜底色) */
 export type ToastColors = 提示条配色;
+
+let 当前模式: 提示条模式 = 提示条模式默认;
+
+/** 设置 → 提示条 的唯一同步入口。非法值忽略，保持上一个好值。 */
+export function 设提示条模式(值: unknown): void {
+  if ((提示条模式列表 as readonly string[]).includes(String(值))) 当前模式 = 值 as 提示条模式;
+}
+export function 取提示条模式(): 提示条模式 {
+  return 当前模式;
+}
+
+type 状态监听 = (事件: 提示条状态事件 | null) => void;
+const 状态监听们 = new Set<状态监听>();
+export function 订阅提示条状态(监听: 状态监听): () => void {
+  状态监听们.add(监听);
+  return () => 状态监听们.delete(监听);
+}
+export function 重置提示条状态(): void {
+  for (const 监听 of 状态监听们) {
+    try {
+      监听(null);
+    } catch {
+      // 忽略单个监听异常
+    }
+  }
+}
 
 /** 面板配色还没送到弹窗时的兜底 = 深色主题(与面板、推进弹条同源) */
 const 兜底色 = 弹窗兜底配色;
@@ -38,6 +65,16 @@ const 提示条 = 建提示条({
   // 兜底位置 = 面板机制给球定的默认落点(右下角)
   兜底锚点: (视口宽, 视口高) => ({ x: 视口宽 - 60, y: 视口高 - 130 }),
   堆栈层序: 层序.提示条堆栈,
+  放行: type => 放行提示条(当前模式, type),
+  通知状态: 事件 => {
+    for (const 监听 of 状态监听们) {
+      try {
+        监听(事件);
+      } catch {
+        // 忽略单个监听异常
+      }
+    }
+  },
   外观: {
     圆角: 11,
     阴影: '0 12px 30px rgba(0,0,0,.28)',

@@ -14,6 +14,39 @@
 
 export type ToastType = 'success' | 'info' | 'warning' | 'error';
 
+/** 三家统一的提示条显示档位: 全量(全部提示条+更新中弹条) / 精简(仅报错弹提示条) / 无(不弹任何提示条与更新弹条) */
+export const 提示条模式列表 = ['全量', '精简', '无'] as const;
+export type 提示条模式 = (typeof 提示条模式列表)[number];
+export const 提示条模式默认: 提示条模式 = '全量';
+
+/** 三档放行判据(纯函数): 全量=全部放行, 精简=仅 error 放行, 无=全部拦截 */
+export function 放行提示条(模式: 提示条模式, type: ToastType): boolean {
+  switch (模式) {
+    case '全量':
+      return true;
+    case '精简':
+      return type === 'error';
+    case '无':
+      return false;
+    default:
+      return false;
+  }
+}
+
+/** 更新中/推进中弹条是否允许显示(仅全量档显示; 精简/无档改由悬浮球状态承担) */
+export function 允许进行中弹条(模式: 提示条模式): boolean {
+  return 模式 === '全量';
+}
+
+/** 每次触发 showToast 时同步派发给悬浮球的状态事件(无论是否被档位拦截) */
+export interface 提示条状态事件 {
+  type: ToastType;
+  message: string;
+  title?: string;
+  已抑制: boolean;
+  时间: number;
+}
+
 /** 提示条配色: 7 项都可选, 只下发给了的那几项(键与各项目 theme.ts 的 弹窗配色 一致) */
 export interface 提示条配色 {
   bg?: string;
@@ -80,8 +113,10 @@ export interface 提示条配置 {
   兜底锚点: (视口宽: number, 视口高: number) => { x: number; y: number };
   /** 提示条堆栈的 z-index(默认 2147482998) */
   堆栈层序?: number;
-  /** 这一档要不要出声(剧情导演的四档闸门); 不传 = 全部放行 */
+  /** 这一档要不要出声(三档闸门); 不传 = 全部放行 */
   放行?: (type: ToastType) => boolean;
+  /** 每次 showToast 触发时回调(位于放行闸门之前), 供悬浮球沉淀报错/警告/完成摘要 */
+  通知状态?: (事件: 提示条状态事件) => void;
   /** 外观覆盖(不传 = 逐字保持重构前样式) */
   外观?: 提示条外观;
 }
@@ -327,8 +362,12 @@ export function 建提示条(配置: 提示条配置): 提示条出口 {
     }, 210);
   }
 
-  function showToast(type: ToastType, message: string, title?: string): void {
-    if (放行 && !放行(type)) return; // 闸门(剧情导演的四档)就设在这个出口, 调用点不必各自判断
+  function 派发(type: ToastType, message: string, title: string | undefined, 是重放: boolean): void {
+    const 允许 = !放行 || 放行(type); // 闸门设在这个出口, 调用点不必各自判断
+    if (!是重放) {
+      配置.通知状态?.({ type, message, title, 已抑制: !允许, 时间: Date.now() });
+    }
+    if (!允许) return;
     // 自己的面板开着: 压住而不是丢掉 —— 关面板时 setToastSuppressed(false) 按顺序补发。
     // 注意: **只看自己那一家**。别人的面板开着不关我们的事(三家是独立脚本, 各有各的提示条)。
     if (抑制) {
@@ -374,6 +413,10 @@ export function 建提示条(配置: 提示条配置): 提示条出口 {
     重定位(doc);
   }
 
+  function showToast(type: ToastType, message: string, title?: string): void {
+    派发(type, message, title, false);
+  }
+
   /** 悬浮球界面把面板主题色写给弹窗容器(两个 iframe 上下文经 DOM 共享), 浅色/深色跟随面板 */
   function setToastColors(colors: 提示条配色): void {
     const doc = 取父文档();
@@ -415,7 +458,7 @@ export function 建提示条(配置: 提示条配置): 提示条出口 {
     }
     if (!之前) return;
     const 待发 = 暂存.splice(0, 暂存.length);
-    for (const 条 of 待发) showToast(条.type, 条.message, 条.title);
+    for (const 条 of 待发) 派发(条.type, 条.message, 条.title, true);
   }
 
   return {

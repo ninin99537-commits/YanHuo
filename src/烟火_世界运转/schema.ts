@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { 提示条模式列表, 提示条模式默认 } from '../共用/提示条';
 // 2026-11-14: lodash 是 webpack externals 注入的全局（webpack.config.ts:4），不在 auto-imports 里 ——
 // 一旦把 no-undef 开成 error 就会报悬空，所以显式写出来（default 形式，与 设置.ts 一致）。
 import _ from 'lodash';
@@ -110,6 +111,8 @@ export const SettingsSchema = z
           .number()
           .default(2)
           .transform(value => Math.max(0, Math.min(10, Math.round(value)))),
+        /** 提示条显示模式: 全量(全部提示条+推进弹条) / 精简(仅报错弹提示条) / 无(零提示条, 状态全在悬浮球显示) */
+        提示条模式: z.enum(提示条模式列表).default(提示条模式默认),
         /** 自定义提示词(可选): 留空时零侵入, 非空时追加给世界引擎作为补充世界观与运转规则 */
         自定义提示词: z.string().default(''),
       })

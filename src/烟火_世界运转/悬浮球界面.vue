@@ -25,7 +25,7 @@ import {
 } from '@phosphor-icons/vue';
 import { klona } from 'klona';
 import { storeToRefs } from 'pinia';
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { fetchModelList, 测试连接, 直连是否已降级, 重置直连降级, type 测试连接结果 } from './api';
 import { 版本标签 } from './版本';   // 2026-11-13: :446 用了它但从来没 import（悬空引用）
 import { syncWorldbookEntry } from './inject';
@@ -39,7 +39,7 @@ import { 取近期日程, 取天时氛围, 取数据变化, 构建公开摘要, 
 import { getSettings, useSettingsStore } from './settings';
 import { UI_KEY, useConsoleStore, useDebugStore, useDiffStore, useStateStore, useUpdatingStore } from './state';
 import { useHost } from './host';
-import { setToastAnchor, setToastColors, setToastSuppressed, toastError, toastInfo, toastSuccess, toastWarning } from './toast';
+import { setToastAnchor, setToastColors, setToastSuppressed, 提示条模式列表, 设提示条模式, 订阅提示条状态, toastError, toastInfo, toastSuccess, toastWarning } from './toast';
 import { updateWorld } from './update';
 import { 有世界数据 } from './世界数据';
 import { 事件枚举, 取层, 表单定义 } from './世界字段表';
@@ -154,11 +154,98 @@ void rootEl;
 void panelRef;
 void headerEl;
 
+const 提示条模式 = computed(() => settings.value.运转.提示条模式);
+watch(提示条模式, 模式 => 设提示条模式(模式), { immediate: true });
+
 // 推进中弹条是烟火独有的下游(建立在 贴球锚点 之上), 不属于共用的窗口机制
 使用推进弹条(
-  { 推进中: updatingActive, 推进文案: updatingMessage, 中断推进: () => updatingStore.cancel() },
+  { 推进中: updatingActive, 推进文案: updatingMessage, 中断推进: () => updatingStore.cancel(), 提示条模式 },
   面板,
 );
+
+const 最近提示 = ref<{ type: 'error' | 'warning' | 'success'; message: string; title?: string; time: number } | null>(null);
+const 已确认日志报错 = ref(false);
+let 提示回落定时器: ReturnType<typeof setTimeout> | null = null;
+function 停提示回落() {
+  if (提示回落定时器 !== null) {
+    clearTimeout(提示回落定时器);
+    提示回落定时器 = null;
+  }
+}
+function 清除球警报() {
+  停提示回落();
+  最近提示.value = null;
+  已确认日志报错.value = true;
+}
+function 看日志并清提示() {
+  子页.value = 'logs';
+  清除球警报();
+  nextTick(() => scrollEl.value?.scrollTo({ top: 0 }));
+}
+const 取消订阅提示 = 订阅提示条状态(事件 => {
+  if (!事件) {
+    停提示回落();
+    最近提示.value = null;
+    已确认日志报错.value = false;
+    return;
+  }
+  if (事件.type === 'error') {
+    停提示回落();
+    已确认日志报错.value = false;
+    最近提示.value = { type: 'error', message: 事件.message, title: 事件.title, time: 事件.时间 };
+  } else if (事件.type === 'warning') {
+    if (最近提示.value?.type !== 'error') {
+      停提示回落();
+      最近提示.value = { type: 'warning', message: 事件.message, title: 事件.title, time: 事件.时间 };
+    }
+  } else if (事件.type === 'success') {
+    停提示回落();
+    已确认日志报错.value = true;
+    最近提示.value = { type: 'success', message: 事件.message, title: 事件.title, time: 事件.时间 };
+    提示回落定时器 = setTimeout(() => {
+      提示回落定时器 = null;
+      if (最近提示.value?.type === 'success') 最近提示.value = null;
+    }, 3500);
+  }
+});
+watch(
+  () => debugLog.value?.error,
+  err => {
+    if (err) 已确认日志报错.value = false;
+  },
+);
+onUnmounted(() => {
+  停提示回落();
+  取消订阅提示();
+});
+
+const 球状态 = computed<'err' | 'running' | 'warn' | 'ok' | 'off' | 'idle'>(() => {
+  if (最近提示.value?.type === 'error' || (!!debugLog.value?.error && !已确认日志报错.value)) return 'err';
+  if (updatingActive.value) return 'running';
+  if (最近提示.value?.type === 'warning') return 'warn';
+  if (最近提示.value?.type === 'success') return 'ok';
+  if (!settings.value.启用运转) return 'off';
+  return 'idle';
+});
+
+const 面板提示条 = computed<{ type: 'error' | 'warning'; message: string } | null>(() => {
+  if (最近提示.value?.type === 'error') return { type: 'error', message: 最近提示.value.message };
+  if (debugLog.value?.error && !已确认日志报错.value) {
+    const 原因 = debugLog.value.error.split('\n').find(line => line.startsWith('错误：'))?.slice(3) || debugLog.value.error.split('\n')[0];
+    return { type: 'error', message: 原因.slice(0, 90) || '推进失败，请查看日志' };
+  }
+  if (最近提示.value?.type === 'warning') return { type: 'warning', message: 最近提示.value.message };
+  return null;
+});
+
+const 球悬停文案 = computed(() => {
+  if (球状态.value === 'err') return `烟火 · 报错：${面板提示条.value?.message || '推进失败'}（点开查看）`;
+  if (球状态.value === 'running') return `烟火 · ${updatingMessage.value || '世界推进中…'}`;
+  if (球状态.value === 'warn') return `烟火 · 提醒：${最近提示.value?.message || '请关注面板提示'}`;
+  if (球状态.value === 'ok') return '烟火 · 世界推进完成';
+  if (球状态.value === 'off') return '烟火 · 已停转（点开设置可重新启用）';
+  return '烟火 · 世界运转';
+});
 
 /** 面板的全部 CSS 变量(配色 / 球直径 / 层序)只在 主题.ts 里写一次, 这里绑到根元素上:
  *  这是"TS 的值 → CSS 的变量"之间唯一的那一个映射点(样式表里一律 var(...) 引用) */
@@ -206,6 +293,7 @@ function 同步当前分区() {
 }
 function 开子页(页: 'logs' | 'settings') {
   子页.value = 子页.value === 页 ? null : 页;
+  if (子页.value === 'logs') 清除球警报();
   nextTick(() => scrollEl.value?.scrollTo({ top: 0 }));
 }
 
@@ -749,8 +837,10 @@ function toggleTrail(key: string) {
     <button
       class="yh-orb"
       :class="{ 'is-dragging': isDragging, 'is-updating': updatingActive, 'is-open': panelOpen }"
+      :data-state="球状态"
       :style="orbStyle"
-      title="烟火 · 世界运转"
+      :title="球悬停文案"
+      :aria-label="球悬停文案"
       @pointerdown="onOrbPointerDown"
       @click="onOrbClick"
     >
@@ -770,6 +860,7 @@ function toggleTrail(key: string) {
         :title="`有 ${进行中件数} 条进行中的世界事件`"
         aria-label="有进行中的世界事件"
       ></span>
+      <span v-if="球状态 === 'err' || 球状态 === 'warn'" class="yh-orb-alert" aria-hidden="true"></span>
     </button>
 
     <!-- 面板: 窄而高的浮动简报, 一页从上读到下(概况 → 所在地 → 近期日程 → 数据变化 → 动态 → 组织 → 档案);
@@ -857,6 +948,14 @@ function toggleTrail(key: string) {
         </div>
         <div class="yh-progress" aria-hidden="true"><i></i></div>
       </header>
+
+      <div v-if="面板提示条" class="yh-alert-bar" :class="`is-${面板提示条.type}`" role="alert">
+        <span class="yh-alert-bar-text">{{ 面板提示条.message }}</span>
+        <span class="yh-alert-bar-ops">
+          <button type="button" class="yh-btn yh-btn-sm" @click="看日志并清提示">看日志</button>
+          <button type="button" class="yh-btn yh-btn-sm" @click="清除球警报">知道了</button>
+        </span>
+      </div>
 
       <nav class="yh-jump">
         <button v-if="子页" class="yh-jump-back" @click="子页 = null">
@@ -1136,6 +1235,15 @@ function toggleTrail(key: string) {
                   />
                   <span class="yh-field-hint"
                     >接口报错或输出格式不合格时自动重试的次数（0 = 不重试，默认 2 次）</span
+                  >
+                </label>
+                <label class="yh-field">
+                  <span class="yh-field-label">提示条模式</span>
+                  <select v-model="settings.运转.提示条模式" class="yh-input">
+                    <option v-for="档 in 提示条模式列表" :key="档" :value="档">{{ 档 }}</option>
+                  </select>
+                  <span class="yh-field-hint"
+                    >全量=显示全部提示条与推进弹条；精简=仅报错弹出提示条，其余状态改在悬浮球显示；无=不弹任何提示条，含报错在内全部在悬浮球显示</span
                   >
                 </label>
                 <label class="yh-field">

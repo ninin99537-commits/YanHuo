@@ -9,6 +9,8 @@
 import type { Ref } from 'vue';
 import { onMounted, onUnmounted, ref, watch } from 'vue';
 import { 弹窗兜底配色, 弹窗变量, 层序, 取弹窗配色, 深色 } from './主题';
+import { 应显示更新弹条 } from '../共用/更新弹条判定';
+import type { 提示条模式 } from '../共用/提示条';
 
 export interface 推进弹条依赖 {
   /** 「世界正在推进」——推进中弹条的出现/消失看它 */
@@ -17,6 +19,8 @@ export interface 推进弹条依赖 {
   推进文案: Ref<string>;
   /** 点弹条上的「中断」 */
   中断推进: () => void;
+  /** 提示条显示模式(仅全量档显示推进弹条; 缺省按全量) */
+  提示条模式?: Ref<提示条模式>;
 }
 
 /** 弹条要向窗口机制借的东西(全部由 共用/面板机制 返回, 这里只声明形状) */
@@ -137,8 +141,8 @@ export function 使用推进弹条(依赖: 推进弹条依赖, 宿主: 弹条宿
   watch(依赖.推进中, active => {
     开始时刻 = active ? Date.now() : 0;
   }, { immediate: true });
-  watch([依赖.推进中, 宿主.panelOpen], ([active, open]) => {
-    if (active && !open) 建();
+  watch([依赖.推进中, 宿主.panelOpen, () => 依赖.提示条模式?.value ?? '全量'], ([active, open, mode]) => {
+    if (应显示更新弹条(!!active, !!open, mode)) 建();
     else 移除();
   });
   watch(依赖.推进文案, msg => {

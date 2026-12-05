@@ -7,7 +7,7 @@ import { 世界状态存档, 绑定楼层, 归属仍有效, type 楼层归属 } 
 import { getActiveWorldbookBundle } from './worldbook-read';
 import { useHost } from './host';
 import { syncWorldbookEntry } from './inject';
-import { toastError, toastInfo, toastSuccess, toastWarning } from './toast';
+import { toastError, toastInfo, toastSuccess, toastWarning, 设提示条模式 } from './toast';
 import { 请求并校验 } from '../共用/模型往返';
 import { createTextFilter } from '../共用/楼层标签过滤';
 import { 事件账目, 构建推进弹窗文案, validateAndNormalize } from './世界数据';
@@ -107,6 +107,7 @@ export async function updateWorld(force = false): Promise<推进结果> {
   };
   try {
     const settings = klona(getFreshSettings());
+    设提示条模式(settings.运转.提示条模式);
     if (!settings.启用运转 || (!force && !settings.运转.自动更新)) return { 状态: '跳过', 说明: '世界推进已停用或自动更新已暂停' };
     if (!settings.接口.地址 || !settings.接口.模型) {
       toastWarning('尚未配置接口地址或模型，请先完成设置', '烟火');

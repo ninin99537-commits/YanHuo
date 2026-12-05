@@ -218,6 +218,38 @@ $ease: cubic-bezier(0.22, 1, 0.36, 1);
       border-top-color: var(--yh-accent);
       border-right-color: var(--yh-accent-line);
     }
+    &[data-state='err'] {
+      border-width: 2px;
+      border-color: var(--yh-seal);
+      color: var(--yh-seal);
+      box-shadow: inset 0 0 0 1px var(--yh-seal-line), inset 0 0 10px var(--yh-seal-soft);
+      .yh-orb-mark {
+        filter: drop-shadow(0 0 6px var(--yh-seal-soft));
+      }
+      &::after {
+        border-color: var(--yh-seal-line);
+      }
+    }
+    &[data-state='warn'] {
+      border-width: 2px;
+      border-color: var(--yh-accent);
+      box-shadow: inset 0 0 8px var(--yh-accent-soft);
+    }
+    &[data-state='ok'] {
+      border-color: var(--yh-jade);
+      color: var(--yh-jade);
+      box-shadow: inset 0 0 10px var(--yh-jade-soft);
+      &::after {
+        border-color: var(--yh-jade);
+      }
+    }
+    &[data-state='off'] {
+      border-style: dashed;
+      color: var(--yh-ink-faint);
+      .yh-orb-mark {
+        filter: none;
+      }
+    }
   }
   .yh-flame {
     fill: currentColor;
@@ -236,6 +268,53 @@ $ease: cubic-bezier(0.22, 1, 0.36, 1);
     background: var(--yh-accent);
     box-shadow: 0 0 0 2px var(--yh-panel);
     pointer-events: none;
+  }
+  // 报错/警告角标: 与 .yh-orb-count 复用同一安全圆内坐标(外角距圆心 19.8 ≤ 20)
+  .yh-orb-alert {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--yh-seal);
+    box-shadow: 0 0 0 2px var(--yh-panel);
+    pointer-events: none;
+  }
+  .yh-orb[data-state='warn'] .yh-orb-alert {
+    background: var(--yh-accent);
+  }
+  // 面板顶部紧凑报错/警告条（手机端无 hover，打开面板即可见并支持一键消除）
+  .yh-alert-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 14px;
+    font-size: $fs-xs;
+    line-height: $lh-snug;
+    border-bottom: 1px solid var(--yh-line);
+    &.is-error {
+      background: var(--yh-seal-soft);
+      border-bottom-color: var(--yh-seal-line);
+      color: var(--yh-ink);
+    }
+    &.is-warning {
+      background: var(--yh-accent-soft);
+      border-bottom-color: var(--yh-accent-line);
+      color: var(--yh-ink);
+    }
+  }
+  .yh-alert-bar-text {
+    min-width: 0;
+    flex: 1;
+    word-break: break-word;
+  }
+  .yh-alert-bar-ops {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
   }
 
   // ---- 面板 ----
@@ -1581,6 +1660,9 @@ $ease: cubic-bezier(0.22, 1, 0.36, 1);
     .yh-orb.is-updating .yh-orb-mark {
       animation: yh-flicker 1.35s ease-in-out infinite;
     }
+    .yh-orb[data-state='err']::after {
+      animation: yh-err-pulse 2s ease-in-out infinite;
+    }
     .yh-panel.is-updating .yh-progress i {
       animation: yh-slide 1.25s ease-in-out infinite;
     }
@@ -1619,6 +1701,15 @@ $ease: cubic-bezier(0.22, 1, 0.36, 1);
     50% {
       opacity: 0.72;
       transform: scale(0.92, 0.96);
+    }
+  }
+  @keyframes yh-err-pulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.35;
     }
   }
   @keyframes yh-slide {

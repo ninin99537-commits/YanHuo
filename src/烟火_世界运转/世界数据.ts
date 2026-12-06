@@ -1,7 +1,7 @@
 import type { Settings, WorldArchivedFaction, WorldArchivedTrend, WorldData, WorldEvent, WorldFaction, WorldMetric, WorldOccasion, WorldSeed, WorldTrend } from './schema';
 import { SEED_MATURITY, 迁移枚举值, 迁移旧键名 } from './schema';
 import { EVENT_LIMIT, 内容字段键, 取层, 占位词, 沿用条目, 规范化事件字段, 规范化条目, 事件层 } from './世界字段表';
-import { 保底世界时间, 替换日期文本, 解析日期, type 世界时间约束 } from './时间校验';
+import { 保底世界时间, 已过时刻, 替换日期文本, 解析日期, type 世界时间约束 } from './时间校验';
 import { 取运转策略, type 运转密度 } from './运转策略';
 
 export function 签事件id(): string {
@@ -504,11 +504,15 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
     const 一次性周期 = /^(?:一次性|单次|一次|仅一次|仅此一次|非周期|不重复|无)?$/;
     occasions = occasions.filter(item => {
       const date = 解析日期(item.时间);
-      if (!newDate || !date || date.天 >= newDate.天) return true;
-      if (一次性周期.test(String(item.周期 ?? '').trim())) {
+      if (!newDate || !date) return true;
+      const 是单次 = 一次性周期.test(String(item.周期 ?? '').trim());
+      // 一次性日程在同日已过明确 HH:MM 时刻即归档；周期性日程按日顺延
+      if (是单次) {
+        if (!已过时刻(time, item.时间)) return true;
         if (!expired.some(e => e.名称 === item.名称 && e.时间 === item.时间)) expired.push(item);
         return false;
       }
+      if (date.天 >= newDate.天) return true;
       // 周期项不能永远停在同一个旧日期：到点后按周期顺延到下一次发生时间。
       const 下一 = 下一次日程日期(item.时间, item.周期, newDate.天);
       if (下一) {

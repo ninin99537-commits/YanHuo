@@ -12,7 +12,7 @@
 // 分支语义(2026-11-22 拍板): 判定只随提交的快照落盘。重 roll / 新 swipe 从上一层快照重新推进,
 //   本轮新掷的会重掷; 上一层已落盘、还没展开的沿用。切回旧 swipe 恢复的是那一页快照里的。
 import type { WorldData, WorldEvent, 到期判定, 判定结果 } from './schema';
-import { 解析日期 } from './时间校验';
+import { 提取时分分钟, 解析日期 } from './时间校验';
 
 const 一日毫秒 = 86400000;
 
@@ -54,11 +54,18 @@ export function 掷到期判定(data: Pick<WorldData, '事件' | '世界'>, 至�
   const 结果 = new Map<string, 到期判定>();
   const 基准 = 解析日期(data.世界?.时间)?.天;
   if (基准 == null) return 结果;
-  const 判定日 = 基准 + Math.max(0, 至少跨日) * 一日毫秒;
+  const 跨日 = Math.max(0, 至少跨日);
+  const 判定日 = 基准 + 跨日 * 一日毫秒;
+  const 基准时分 = 跨日 === 0 ? 提取时分分钟(data.世界?.时间) : null;
   for (const event of data.事件 ?? []) {
     const 到期 = String(event.下次判定时间 ?? '').trim();
     const 天 = 解析日期(到期)?.天;
     if (!到期 || 天 == null || 天 > 判定日) continue;
+    // 同日未跨日且双方均有明确 HH:MM 时，未到点不提前掷骰（兼容无时刻的纯日期）
+    if (跨日 === 0 && 天 === 基准 && 基准时分 != null) {
+      const 到期时分 = 提取时分分钟(到期);
+      if (到期时分 != null && 基准时分 < 到期时分) continue;
+    }
     if (event.判定 && event.判定.到期 === 到期) { 结果.set(事件键(event), event.判定); continue; }
     结果.set(事件键(event), { 到期, 结果: 按权重取(event.规模 === '重大' ? 判定权重.重大 : 判定权重.常规, 随机()) });
   }

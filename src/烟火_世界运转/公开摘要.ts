@@ -1,33 +1,15 @@
 import type { Settings, WorldData, WorldEvent, 传讯速度 } from './schema';
 import { 取运转策略 } from './运转策略';
-import { 解析日期 } from './时间校验';
+import { 已达时刻, 已过时刻, 解析日期 } from './时间校验';
 import { 事件层, 取层, 该注入 } from './世界字段表';
 import { 属于本地, 判传播, 推算所闻, type 所闻 } from './传播';
 
 // 属于本地 v2.9.2 起住在 传播.ts(地缘关系的一部分); 这里原样转出, 既有调用方与用例不用改 import
 export { 属于本地 } from './传播';
 
-/** 提取时间字符串中的分钟偏移（0~1439）；若无时:分则返回 null */
-function 提取时分分钟(text: unknown): number | null {
-  const m = /(?:^|[\s·T])(\d{1,2}):(\d{2})(?:[^\d]|$)/.exec(String(text ?? '').trim());
-  if (!m) return null;
-  const h = Number(m[1]);
-  const min = Number(m[2]);
-  if (h < 0 || h > 23 || min < 0 || min > 59) return null;
-  return h * 60 + min;
-}
-
-/** 当前世界时间是否已达到或越过下次判定时间（若为同一天且两边都有明确时:分，则需当前时分 >= 判定时分才算到点） */
+/** 当前世界时间是否已达到或越过下次判定时间（复用 时间校验.已达时刻） */
 function 已达判定时刻(世界时间: string | undefined, 判定时间: string | undefined): boolean {
-  const now = 解析日期(世界时间)?.天;
-  const due = 解析日期(判定时间)?.天;
-  if (now == null || due == null) return false;
-  if (now > due) return true;
-  if (now < due) return false;
-  const nowMin = 提取时分分钟(世界时间);
-  const dueMin = 提取时分分钟(判定时间);
-  if (nowMin != null && dueMin != null) return nowMin >= dueMin;
-  return true;
+  return 已达时刻(世界时间, 判定时间);
 }
 
 /** 只选完整事件；等待不会被伪装成结束，未选中记录仍存在存档里。
@@ -210,14 +192,18 @@ function 范围标注(范围: string | undefined, 主角所在: string): string 
   return 值 && !主角所在 ? `，${值}` : '';
 }
 
+const 一次性周期式 = /^(?:一次性|单次|一次|仅一次|仅此一次|非周期|不重复|无)?$/;
+
 /** 近期日程(注入与面板共用, v2.9.7 抽出): 日程层开着、世界时间与日程时间都能解析、0~7 日内、周期不是每天、
- *  范围对得上; 按天数排, 最多 日程注入条数 条。 */
+ *  一次性日程同日已过 HH:MM 则不再注入、范围对得上; 按天数排, 最多 日程注入条数 条。 */
 export function 取近期日程(data: WorldData, settings: Settings, 今: number | undefined, 主角所在: string): { 日程: WorldData['日程'][number]; 差: number }[] {
   if (settings.运转.世界日程 === false || 今 == null) return [];
   const 近: { 日程: WorldData['日程'][number]; 差: number }[] = [];
   for (const 日程 of data.日程 ?? []) {
-    if (/每天|每日/.test(String(日程.周期 ?? ''))) continue;
+    const 周期 = String(日程.周期 ?? '').trim();
+    if (/每天|每日/.test(周期)) continue;
     if (!范围对得上(日程.范围, 主角所在)) continue;
+    if (一次性周期式.test(周期) && 已过时刻(data.世界?.时间, 日程.时间)) continue;
     const 天 = 解析日期(日程.时间)?.天;
     if (天 == null) continue;
     const 差 = Math.round((天 - 今) / 一日毫秒);
@@ -348,16 +334,22 @@ export function 构建公开摘要(data: WorldData, settings: Settings, 选项: 
       return 概况 ? `- ${名}${标}：${概况}` : `- ${名}${标}`;
     }).join('\n'));
   }
-  const 组织列表 = Object.entries(data.组织 ?? {}).filter(([名]) => 名.trim().length > 0);
-  if (组织列表.length > 0) {
-    // 蓝灯只放紧凑名录「组织名（具名负责人｜覆盖范围）」引导主 AI 提及以触发绿灯；完整目标/外部关系留在绿灯档案，动向/背景绝不进注入
-    lines.push('【已知组织】\n' + 组织列表.map(([名, 组织]) => {
-      const 负责人原 = String(组织?.负责人 ?? '').trim();
-      // 若负责人只是组织名本身换壳的纯职衔（如「长安县衙」的「长安县令」），蓝灯索引里省略，免得白占字数
-      const 具名负责人 = 负责人原 && !是泛称人物(负责人原) && !是重复职衔(名, 负责人原) ? 负责人原 : '';
-      const 补充 = [具名负责人, String(组织?.覆盖范围 ?? '').trim()].filter(Boolean).join('｜');
-      return 补充 ? `- ${名}（${补充}）` : `- ${名}`;
-    }).join('\n'));
+  const 全部组织 = Object.entries(data.组织 ?? {}).filter(([名]) => 名.trim().length > 0);
+  const 公开组织列表 = 全部组织.filter(([, 组织]) => 组织?.公开性 !== '保密');
+  const 保密组织列表 = 全部组织.filter(([, 组织]) => 组织?.公开性 === '保密');
+  const 格式化组织名录行 = ([名, 组织]: [string, WorldData['组织'][string]]) => {
+    const 负责人原 = String(组织?.负责人 ?? '').trim();
+    // 若负责人只是组织名本身换壳的纯职衔（如「长安县衙」的「长安县令」），蓝灯索引里省略，免得白占字数
+    const 具名负责人 = 负责人原 && !是泛称人物(负责人原) && !是重复职衔(名, 负责人原) ? 负责人原 : '';
+    const 补充 = [具名负责人, String(组织?.覆盖范围 ?? '').trim()].filter(Boolean).join('｜');
+    return 补充 ? `- ${名}（${补充}）` : `- ${名}`;
+  };
+  if (公开组织列表.length > 0) {
+    // 蓝灯只放紧凑名录「组织名（具名负责人｜覆盖范围）」引导主 AI 提及以触发绿灯；完整目标/外部关系留在绿灯档案，动向/背景绝不进注入；保密组织不进公共名录
+    lines.push('【已知组织】\n' + 公开组织列表.map(格式化组织名录行).join('\n'));
+  }
+  if (settings.运转.注入保密事件 && 保密组织列表.length > 0) {
+    lines.push('【保密组织（主角不得无依据知晓）】\n' + 保密组织列表.map(格式化组织名录行).join('\n'));
   }
   if (selected.length || 最近了结.length) lines.push('【动态】');
   for (const event of selected) {
@@ -510,7 +502,8 @@ export function 构建绿灯条目(
 
   for (const [名, 组织] of Object.entries(data.组织 ?? {})) {
     const 键 = 名.trim();
-    if (!键 || !组织) continue;
+    // 保密组织不建公开绿灯档案，防止正文触发别名/组织名时泄露幕后渗透信息
+    if (!键 || !组织 || 组织.公开性 === '保密') continue;
     const 正文 = 字段行(['目标', '负责人', '覆盖范围', '外部关系'], 组织 as unknown as Record<string, unknown>);
     if (!正文) continue;
     const 关键词 = 提取组织关键词(键, 组织.负责人 ?? '', 组织.别名 ?? '');

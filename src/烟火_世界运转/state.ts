@@ -112,17 +112,31 @@ function 当前日志聊天键(): string | null {
   }
 }
 
+/** 落盘 localStorage 前对调试日志瘦身：输入来源里的条目正文已完整存在于 request，落盘时只留元信息与字数，避免双份存储 */
+export function 瘦身调试日志(entry: DebugLog): DebugLog {
+  if (!Array.isArray(entry.输入来源) || entry.输入来源.length === 0) return entry;
+  const 精简来源 = entry.输入来源.map(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+    const obj = item as Record<string, unknown>;
+    if (typeof obj.text !== 'string') return item;
+    const { text, ...meta } = obj;
+    return { ...meta, 字数: text.length };
+  });
+  return { ...entry, 输入来源: 精简来源 };
+}
+
 function 写入本地调试日志(entry: DebugLog) {
   const chatId = 当前日志聊天键();
   if (!chatId || typeof localStorage === 'undefined') return;
   const key = `${DEBUG_LOG_PREFIX}${chatId}`;
+  const 紧凑 = 瘦身调试日志(entry);
   const 存 = (payload: DebugLog) => localStorage.setItem(key, JSON.stringify(payload));
   try {
-    存(entry);
+    存(紧凑);
   } catch {
     // 浏览器配额紧张时自动裁短 request/尝试 再写，避免刷新后丢失摘要、响应与备注
     try {
-      存({ ...entry, request: entry.request.slice(0, 12000), 尝试: (entry.尝试 ?? []).slice(-1) });
+      存({ ...紧凑, request: 紧凑.request.slice(0, 12000), 尝试: (紧凑.尝试 ?? []).slice(-1) });
     } catch {
       return;
     }

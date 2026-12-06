@@ -602,10 +602,10 @@ function startEditFaction() {
     会话.value = 新会话;
   }
 }
-const newFactionDraft = ref<{ 名称: string; 目标: string; 动向: string; 背景: string; 覆盖范围: string; 外部关系: string; 负责人: string; 别名: string } | null>(null);
+const newFactionDraft = ref<{ 名称: string; 目标: string; 动向: string; 背景: string; 覆盖范围: string; 外部关系: string; 负责人: string; 别名: string; 公开性: '公开' | '保密' } | null>(null);
 function startAddFaction() {
   取消编辑();
-  newFactionDraft.value = { 名称: '', 目标: '', 动向: '', 背景: '', 覆盖范围: '', 外部关系: '', 负责人: '', 别名: '' };
+  newFactionDraft.value = { 名称: '', 目标: '', 动向: '', 背景: '', 覆盖范围: '', 外部关系: '', 负责人: '', 别名: '', 公开性: '公开' };
 }
 function saveNewFaction() {
   if (!newFactionDraft.value) return;
@@ -1346,7 +1346,7 @@ function toggleTrail(key: string) {
                 </div>
                 <div class="yh-field-pair">
                   <label class="yh-field">
-                    <span class="yh-field-label">更新频率</span>
+                    <span class="yh-field-label" title="每 N 条 AI 回复自动推进一次世界，推荐 1~2（调大可降频省额度，但会延后世界响应）">更新频率（推荐 1~2）</span>
                     <input v-model.number="settings.运转.更新频率" type="number" min="1" max="50" class="yh-input" />
                   </label>
                   <label class="yh-field">
@@ -1811,6 +1811,13 @@ function toggleTrail(key: string) {
                 <span class="yh-field-label">别名（可选）</span>
                 <input v-model="newFactionDraft.别名" type="text" class="yh-input" placeholder="顿号分隔简称或民间叫法，用于绿灯按需触发" />
               </label>
+              <label class="yh-field">
+                <span class="yh-field-label">公开性</span>
+                <select v-model="newFactionDraft.公开性" class="yh-input yh-select">
+                  <option value="公开">公开（进入已知组织与绿灯）</option>
+                  <option value="保密">保密（潜伏/秘密组织，防剧透）</option>
+                </select>
+              </label>
               <div class="yh-edit-actions">
                 <button class="yh-btn yh-btn-primary yh-btn-sm" @click="saveNewFaction">
                   <PhCheck :size="12" weight="bold" />保存
@@ -1832,7 +1839,10 @@ function toggleTrail(key: string) {
             </div>
             <div v-if="selectedFactionData" class="yh-detail">
                 <div class="yh-detail-head">
-                  <h3>{{ selectedFaction }}</h3>
+                  <h3>
+                    {{ selectedFaction }}
+                    <span v-if="selectedFactionData.公开性 === '保密'" class="yh-badge yh-badge-secret">保密</span>
+                  </h3>
                   <div class="yh-detail-actions">
                     <button v-if="!组织会话" class="yh-icon-btn" title="编辑此组织" @click="startEditFaction()">
                       <PhPencilSimple :size="13" weight="regular" />
@@ -1928,6 +1938,13 @@ function toggleTrail(key: string) {
                   <label class="yh-field">
                     <span class="yh-field-label">别名（可选，顿号分隔简称或民间叫法，用于绿灯触发）</span>
                     <input v-model="组织会话!.草稿.别名" type="text" class="yh-input" placeholder="如 粟特胡商、康氏柜坊" />
+                  </label>
+                  <label class="yh-field">
+                    <span class="yh-field-label">公开性（保密组织不进公共名录与绿灯，防剧透）</span>
+                    <select v-model="组织会话!.草稿.公开性" class="yh-input yh-select">
+                      <option value="公开">公开</option>
+                      <option value="保密">保密</option>
+                    </select>
                   </label>
                   <div class="yh-edit-actions">
                     <button class="yh-btn yh-btn-primary yh-btn-sm" @click="saveFactionEdit">

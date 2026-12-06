@@ -745,6 +745,42 @@ export function 算跨世界日(constraint: 世界时间约束, oldWorldTime: st
  * (否则用户分不清"正常的静"与"卡住了")。开局不属于"不可判定"——它是**首次推进**。
  * 第五态是"世界时间被写回更早的日期"(正文闪回): 既不是跨日也不是沿用, 所以单独报, 不混进第二态。
  */
+/** 提取时间字符串中的分钟偏移（0~1439）；若无时:分则返回 null */
+export function 提取时分分钟(text: unknown): number | null {
+  const m = /(?:^|[\s·T])(\d{1,2}):(\d{2})(?:[^\d]|$)/.exec(String(text ?? '').trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+  return h * 60 + min;
+}
+
+/** 当前时间是否已达到或越过目标时间（同日且双方均有明确 HH:MM 时精确比对时分；任一方无时分则按同日已达处理） */
+export function 已达时刻(当前时间: string | undefined, 目标时间: string | undefined): boolean {
+  const now = 解析日期(当前时间)?.天;
+  const due = 解析日期(目标时间)?.天;
+  if (now == null || due == null) return false;
+  if (now > due) return true;
+  if (now < due) return false;
+  const nowMin = 提取时分分钟(当前时间);
+  const dueMin = 提取时分分钟(目标时间);
+  if (nowMin != null && dueMin != null) return nowMin >= dueMin;
+  return true;
+}
+
+/** 当前时间是否严格晚于目标时间（跨日为真；同日仅当双方均有明确 HH:MM 且当前时分 > 目标时分时为真） */
+export function 已过时刻(当前时间: string | undefined, 目标时间: string | undefined): boolean {
+  const now = 解析日期(当前时间)?.天;
+  const due = 解析日期(目标时间)?.天;
+  if (now == null || due == null) return false;
+  if (now > due) return true;
+  if (now < due) return false;
+  const nowMin = 提取时分分钟(当前时间);
+  const dueMin = 提取时分分钟(目标时间);
+  if (nowMin != null && dueMin != null) return nowMin > dueMin;
+  return false;
+}
+
 export function 描述世界日差(旧世界时间: string, 新世界时间: string): string {
   const 旧文本 = String(旧世界时间 ?? '').trim();
   const 新文本 = String(新世界时间 ?? '').trim();

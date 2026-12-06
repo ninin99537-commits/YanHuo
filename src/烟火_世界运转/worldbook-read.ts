@@ -51,6 +51,64 @@ const SELF_EXCLUDE_MARKS = [
     '[烟火 · 往事结局]',
 ];
 
+/** 宽泛的 ACU 前缀排除词：用户通常用于屏蔽 ACU 表格/指令条，不应借此误杀带 AM 关键词的剧情记忆条 */
+const 宽泛ACU前缀式 = /^taverndb[-_\s]?acu$/i;
+
+/** 识别宇宙编号（如 Earth-199999 / Earth-616 / Earth-1610 / MCU / Ultimate），归一化为标准标签 */
+function 归一宇宙标(raw: string): string | null {
+  const s = String(raw ?? '').trim();
+  if (!s) return null;
+  const earth = /earth[-\s_]*(\d{3,6})/i.exec(s);
+  if (earth) return `earth-${earth[1]}`;
+  if (/\bmcu\b|电影宇宙|199999/i.test(s)) return 'earth-199999';
+  if (/\b616\b|主漫画/i.test(s)) return 'earth-616';
+  if (/\bultimate\b|终极宇宙|\b1610\b/i.test(s)) return 'earth-1610';
+  return null;
+}
+
+/** 从扫描正文或变量表中提取明确声明的「当前宇宙」标识（无明确声明返回 null，绝不猜测） */
+export function 提取当前宇宙(scanText: string, extraVars?: unknown): string | null {
+  if (extraVars && typeof extraVars === 'object') {
+    const 队列: unknown[] = [extraVars];
+    const 已访 = new Set<unknown>();
+    while (队列.length > 0) {
+      const 节点 = 队列.shift();
+      if (!节点 || typeof 节点 !== 'object' || 已访.has(节点)) continue;
+      已访.add(节点);
+      for (const [k, v] of Object.entries(节点 as Record<string, unknown>)) {
+        if (k === '当前宇宙' && typeof v === 'string') {
+          const 标 = 归一宇宙标(v);
+          if (标) return 标;
+        }
+        else if (v && typeof v === 'object') {
+          队列.push(v);
+        }
+      }
+    }
+  }
+  const m = /当前宇宙[：:\s]+([^\n\r,，;；]+)/.exec(String(scanText ?? ''));
+  return m ? 归一宇宙标(m[1]) : null;
+}
+
+/**
+ * 判断一条世界书条目是否属于「错位宇宙分册」：
+ * 仅当当前宇宙已明确识别，且条目名/备注/首行标签显式带有「·Earth-XXX」等其它宇宙后缀时返回 true。
+ * 通用总览/速查条（不带单一宇宙后缀）与同宇宙分册一律放行。
+ */
+export function 是错位宇宙条目(entry: any, 当前宇宙: string | null): boolean {
+  if (!当前宇宙 || !entry) return false;
+  const 标题 = String(entry.comment ?? entry.name ?? '').trim();
+  const 首行 = String(entry.content ?? '').trim().split(/\r?\n/, 1)[0] ?? '';
+  const 探针 = `${标题}\n${首行}`;
+  const 命中 = /[·・/](Earth-\d{3,6}|Ultimate|MCU)\b/i.exec(探针);
+  if (!命中) return false;
+  const 条目宇宙 = 归一宇宙标(命中[1]);
+  return !!条目宇宙 && 条目宇宙 !== 当前宇宙;
+}
+
+/** 世界书设定总字符数告警阈值：超过时在诊断备注提醒排查无关绿灯误触 */
+const 世界书体量告警字符 = 30000;
+
 /** AM 编码的合法形态: AM + 4 位以上数字(与 剧情导演/记忆检索 同一套契约) */
 const AM正则 = /AM\d{4,}/gi;
 
@@ -391,10 +449,16 @@ export async function getActiveWorldbookBundle(scanText: string, options: Worldb
     // 排除名单: 标题/备注里含这些字就排除(不分大小写, 判定与彼方/导演共用 共用/世界书排除.ts);
     // 名字在激活数据里可能不可靠(可能只在 comment), 故内容开头(如 "[烟火 · 世界动向]")也参与匹配
     const excludes = [...(options.excludeNames ?? []), ...SELF_EXCLUDE_MARKS].map(s => String(s).trim()).filter(Boolean);
+    // 带 AM 关键词的记忆条不因宽泛的 "TavernDB-ACU" 前缀被一刀切误杀（若用户显式写了具体 AM 码或其它精确词仍照常排除）
+    const amExcludes = excludes.filter(w => !宽泛ACU前缀式.test(w));
     const isExcluded = (entry: any) => Boolean(entry && (
         entry.extra?.yanhuo === true        // 烟火自己写的那条（上一轮的推演结果，不能当设定读回来）
         || 是别的插件条目(entry, '烟火')      // 彼方/导演的常驻条目同理（2026-11-23，三家共用一张身份表）
-        || 命中排除(entry, excludes)));
+        || 命中排除(entry, 取AM关键词(entry).length > 0 ? amExcludes : excludes)));
+    let 角色变量: unknown = null;
+    try { 角色变量 = useHost().vars.get({ type: 'character' }); } catch { /* 忽略 */ }
+    const 当前宇宙 = 提取当前宇宙(scanText, 角色变量);
+    const 错位宇宙挡掉: string[] = [];
     /** 被排除名单挡掉的条目(静默排除是排查黑洞: 挡没挡住要能看见) */
     const 排除挡掉: string[] = [];
     /** 被用户主动排除的条目里带的 AM 编码: 不再逐条报“缺失”, 末尾合并提示一行 */
@@ -460,6 +524,10 @@ export async function getActiveWorldbookBundle(scanText: string, options: Worldb
                     被排除AM.add(ref);
                 continue;
             }
+            if (是错位宇宙条目(entry, 当前宇宙)) {
+                错位宇宙挡掉.push(条目标签(entry));
+                continue;
+            }
             激活.push({ 书名: name, entry });
         }
         // 世界实体反哺绿灯设定：只吸收非 AM 记忆的纯设定条目，且失败不阻断本轮
@@ -475,6 +543,10 @@ export async function getActiveWorldbookBundle(scanText: string, options: Worldb
                         continue;
                     if (isExcluded(entry))
                         continue;
+                    if (是错位宇宙条目(entry, 当前宇宙)) {
+                        错位宇宙挡掉.push(条目标签(entry));
+                        continue;
+                    }
                     激活.push({ 书名: name, entry, 仅设定: true });
                 }
             }
@@ -581,9 +653,19 @@ export async function getActiveWorldbookBundle(scanText: string, options: Worldb
         const 示例 = 排除跳过AM.slice(0, 5).join('、');
         warnings.push(`已按世界书排除名单跳过 ${排除跳过AM.length} 条 AM 记忆(${示例}${排除跳过AM.length > 5 ? '…' : ''})，不计为异常缺失`);
     }
+    if (错位宇宙挡掉.length > 0) {
+        const 唯一 = [...new Set(错位宇宙挡掉)];
+        const 示例 = 唯一.slice(0, 5).join('、');
+        warnings.push(`已按当前宇宙（${当前宇宙}）过滤 ${唯一.length} 条错位宇宙分册（${示例}${唯一.length > 5 ? '…' : ''}）`);
+    }
+    const factsText = entries.filter(entry => entry.分类 === '设定').map(entry => entry.text).join('\n\n');
+    const memoryText = entries.filter(entry => entry.分类 === '记忆').map(entry => entry.text).join('\n\n');
+    if (factsText.length > 世界书体量告警字符) {
+        warnings.push(`世界书设定体量较大（${factsText.length} 字符，${entries.filter(e => e.分类 === '设定').length} 条），建议检查是否存在无关绿灯关键词误触`);
+    }
     return {
-        facts: entries.filter(entry => entry.分类 === '设定').map(entry => entry.text).join('\n\n'),
-        memory: entries.filter(entry => entry.分类 === '记忆').map(entry => entry.text).join('\n\n'),
+        facts: factsText,
+        memory: memoryText,
         entries,
         warnings,
         mode: '独立重扫',

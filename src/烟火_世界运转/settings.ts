@@ -127,6 +127,39 @@ function 三方基线(默认值: any, 全局: any, 本地: any): any {
  *   · **键确实不存在**(首次使用) → 也算成功, 设置=默认值(否则新装用户永远存不下设置);
  *   · 读取抛错 / 格式坏了 / 解析不通过 → 失败, 交一份默认值给调用方兜着(绝不因此落盘)。
  */
+/** 已知的旧版本废弃「运转」键：写回时自动清理，避免数百行废文本（如旧头部填充文本）永久滞留全局变量 */
+const 废弃运转键 = ['迫近闯入', '注入隐秘事件', '节令历法', '破限', '头部填充', '头部填充文本'] as const;
+
+/**
+ * 兼容迁移 v2.10.1 重命名的设置键（纯函数，不改入参）：
+ *   · 运转.注入隐秘事件 → 运转.注入保密事件（仅在新键缺失时迁移）
+ *   · 运转.节令历法     → 运转.世界日程（仅在新键缺失时迁移）
+ */
+export function 迁移旧设置键(原始: Record<string, any>): Record<string, any> {
+  if (!是普通对象(原始) || !是普通对象(原始.运转)) return 原始;
+  const 原运转 = 原始.运转;
+  const 需迁保密 = 原运转.注入保密事件 === undefined && typeof 原运转.注入隐秘事件 === 'boolean';
+  const 需迁日程 = 原运转.世界日程 === undefined && typeof 原运转.节令历法 === 'boolean';
+  if (!需迁保密 && !需迁日程) return 原始;
+  return {
+    ...原始,
+    运转: {
+      ...原运转,
+      ...(需迁保密 ? { 注入保密事件: 原运转.注入隐秘事件 } : {}),
+      ...(需迁日程 ? { 世界日程: 原运转.节令历法 } : {}),
+    },
+  };
+}
+
+/** 清理已合并对象里的已知废弃「运转」键（不影响用户或其他扩展自定义的未知顶层键） */
+function 清理废弃键(目标: any): any {
+  if (!是普通对象(目标) || !是普通对象(目标.运转)) return 目标;
+  for (const 键 of 废弃运转键) {
+    if (键 in 目标.运转) delete 目标.运转[键];
+  }
+  return 目标;
+}
+
 function 读全局设置(): { 设置: Settings; 成功: boolean } {
   let 原始: any;
   try {
@@ -141,7 +174,7 @@ function 读全局设置(): { 设置: Settings; 成功: boolean } {
     console.warn('[烟火] 全局设置格式异常(不是对象), 已暂停写回(保留原数据, 请检查全局变量 烟火_settings):', 原始);
     return { 设置: SettingsSchema.parse({}), 成功: false };
   }
-  const 解析 = SettingsSchema.safeParse(原始);
+  const 解析 = SettingsSchema.safeParse(迁移旧设置键(原始));
   if (!解析.success) {
     console.warn('[烟火] 全局设置解析失败, 已暂停写回(请检查/清理全局变量 烟火_settings):', 解析.error?.message);
     return { 设置: SettingsSchema.parse({}), 成功: false };
@@ -182,7 +215,7 @@ function saveToGlobalMerged(settings: Settings, 状态: 写回状态) {
         console.warn('[烟火] 全局设置当前不是对象, 本次写回已放弃(不会用空对象清掉存储里那份):', prev);
         return variables;
       }
-      variables[SETTINGS_KEY] = 应用删除(深合并(是普通对象(prev) ? prev : {}, 差.值), 差.删);
+      variables[SETTINGS_KEY] = 清理废弃键(应用删除(深合并(是普通对象(prev) ? prev : {}, 差.值), 差.删));
       已写 = true;
       return variables;
     }, { type: 'global' });

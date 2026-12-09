@@ -109,8 +109,9 @@ async function handleMessageReceived(message_id: number) {
       const lastId = useHost().chat.lastMessageId();
       const from = Math.max(0, (world.处理到楼层 ?? 0) + 1);
       if (lastId >= from) {
-        const fresh = useHost().chat.messages(`${from}-${lastId}`, { role: 'assistant' }).filter(message => !message.is_hidden);
-        if (fresh.length < frequency) return;
+        const fresh = useHost().chat.messages(`${from}-${lastId}`, { role: 'assistant' }).filter(message => message.role === 'assistant' && !message.is_hidden);
+        const 可分析新增数 = settings.运转.慢一步 ? Math.max(0, fresh.length - 1) : fresh.length;
+        if (可分析新增数 < frequency) return;
       }
     }
   } catch { return; }

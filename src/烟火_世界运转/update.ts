@@ -70,6 +70,18 @@ function 读取输入窗口(anchor: number, recentCount: number, processed: numb
   return messages;
 }
 
+/** 从聊天尾部向前查找至少 N 条可见 AI 回复（动态扩窗跳过隐藏楼层；可选按清空截止设下界） */
+function 读取尾部可见AI(host: ReturnType<typeof useHost>, last: number, 最少条数: number, 截止楼层: number | null) {
+  if (last < 0) return [];
+  const 最小起点 = 截止楼层 === null ? 0 : Math.max(0, 截止楼层 + 1);
+  if (last < 最小起点) return [];
+  for (let win = 60; ; win *= 2) {
+    const start = Math.max(最小起点, last - win);
+    const visible = host.chat.messages(`${start}-${last}`, { role: 'assistant' }).filter(m => m.role === 'assistant' && !m.is_hidden);
+    if (visible.length >= 最少条数 || start <= 最小起点) return visible;
+  }
+}
+
 /** 生成紧凑输入指纹（双 32 位哈希 + 长度，约 30 字节），避免把数万字聊天原文存进每份快照的「处理签名」 */
 function 计算处理签名(原料: string): string {
   let h1 = 0x811c9dc5;
@@ -114,18 +126,30 @@ export async function updateWorld(force = false): Promise<推进结果> {
       return { 状态: '跳过', 说明: '接口未配置' };
     }
     const host = useHost();
+    const saved = 世界状态存档.读取();
+    const clearFloor = saved.清空截止 ?? (saved.清空层 > 0 ? saved.清空层 : null);
+    const 慢一步生效 = !force && settings.运转.慢一步;
     const last = host.chat.lastMessageId();
-    const tail = host.chat.messages(`${Math.max(0, last - 60)}-${last}`, { role: 'assistant' }).filter(m => !m.is_hidden);
-    const anchor = tail.at(-1)?.message_id;
+    const tail = 读取尾部可见AI(host, last, 慢一步生效 ? 2 : 1, 慢一步生效 ? clearFloor : null);
+    if (慢一步生效 && tail.length === 1) {
+      const 文案 = '烟火：已开启「慢一步」，但当前只有 1 条 AI 回复，跳过本轮推进（至少需要两条）。';
+      toastWarning(文案, '烟火');
+      console.warn(文案);
+      return { 状态: '跳过', 说明: 文案 };
+    }
+    const effectiveTail = 慢一步生效 ? tail.slice(0, -1) : tail;
+    const anchor = effectiveTail.at(-1)?.message_id;
     if (anchor == null) return { 状态: '跳过', 说明: '没有可分析的AI回复' };
+    if (!force && saved.处理到楼层 > anchor) {
+      return { 状态: '跳过', 说明: `楼层 #${anchor} 已包含在已处理进度（#${saved.处理到楼层}）内，不重复推进` };
+    }
     origin = 绑定楼层(anchor);
     if (!origin.聊天) throw Error('当前聊天身份不可确认，未发起推进');
-    const saved = 世界状态存档.读取();
     // 重推只读取更早基准；未校验的新响应不提前删除最后好快照。
     const data = force && saved.锚点楼层 === anchor ? 世界状态存档.重推基准(anchor) : saved;
     const input = 收集推进输入(读取输入窗口(anchor, settings.运转.读取最近回复数, data.处理到楼层, data.锚点楼层 >= 0), {
       anchorFloor: anchor, recentCount: settings.运转.读取最近回复数,
-      processedFloor: data.处理到楼层, clearFloor: saved.清空截止 ?? (saved.清空层 > 0 ? saved.清空层 : null),
+      processedFloor: data.处理到楼层, clearFloor,
       initialized: data.锚点楼层 >= 0, filter: createTextFilter(settings.标签),
     });
     if (!input.recent.length) return { 状态: '跳过', 说明: input.warnings.join('\n') };

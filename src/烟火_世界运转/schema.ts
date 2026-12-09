@@ -43,6 +43,8 @@ export const SettingsSchema = z
     运转: z
       .object({
         自动更新: z.boolean().default(true),
+        /** 慢一步（不分析最新一层）: 默认关闭。开启后自动推进只分析到倒数第二条可见 AI 回复（防刚生成、可能被重roll/swipe 的回复污染世界状态）；手动点「推进」仍分析到最新一层 */
+        慢一步: z.boolean().default(false),
         /** 每 N 条 AI 回复推进一次世界(1=每次都推进) */
         更新频率: z.coerce
           .number()

@@ -1311,6 +1311,15 @@ function toggleTrail(key: string) {
                     <span class="yh-toggle-text">自动推进<em>每次（或每 N 次）AI 回复后推进一次世界</em></span>
                   </label>
                   <label class="yh-toggle">
+                    <input v-model="settings.运转.慢一步" type="checkbox" />
+                    <span class="yh-toggle-track"></span>
+                    <span class="yh-toggle-text"
+                      >慢一步（不分析最新一层）<em
+                        >开启后，自动推进只分析到倒数第二层——世界状态永远比正文晚一步，但刚生成、可能被重roll的回复不会影响状态；点「推进」仍分析到最新一层</em
+                      ></span
+                    >
+                  </label>
+                  <label class="yh-toggle">
                     <input v-model="settings.运转.世界形势" type="checkbox" />
                     <span class="yh-toggle-track"></span>
                     <span class="yh-toggle-text">世界形势<em>大趋势（战云/商路/教派/新政等）；关掉后保留旧档案但不再维护</em></span>

@@ -50,6 +50,21 @@ export interface 推进结果 {
 }
 let isUpdating = false;
 let generation = 0;
+let activeAnchor: number | null = null;
+
+export function 当前推进锚点(): number | null {
+  return activeAnchor;
+}
+
+export function 切分支应忽略(
+  messageId: number | undefined,
+  state: { activeAnchor: number | null; loadedAnchor: number; slowStep: boolean; lastMessageId: number },
+): boolean {
+  if (typeof messageId !== 'number' || !Number.isFinite(messageId)) return false;
+  if (state.loadedAnchor >= messageId) return false;
+  if (state.activeAnchor !== null) return messageId > state.activeAnchor;
+  return state.slowStep && messageId > 0 && messageId >= state.lastMessageId;
+}
 
 /** 撤销在途任务，不依赖上游一定能真正停止；晚返回仍需通过归属闸门。 */
 export function 取消世界推进(): void {
@@ -140,6 +155,7 @@ export async function updateWorld(force = false): Promise<推进结果> {
     const effectiveTail = 慢一步生效 ? tail.slice(0, -1) : tail;
     const anchor = effectiveTail.at(-1)?.message_id;
     if (anchor == null) return { 状态: '跳过', 说明: '没有可分析的AI回复' };
+    activeAnchor = anchor;
     if (!force && saved.处理到楼层 > anchor) {
       return { 状态: '跳过', 说明: `楼层 #${anchor} 已包含在已处理进度（#${saved.处理到楼层}）内，不重复推进` };
     }
@@ -280,5 +296,5 @@ export async function updateWorld(force = false): Promise<推进结果> {
     debug.record({ error: detail, 提交状态: committed ? '快照已保存，等待重试同步' : '失败，原世界保持' });
     toastError(reason, '烟火推进失败');
     return { 状态: committed ? '待同步' : '失败', 说明: reason };
-  } finally { isUpdating = false; updating.stop(); }
+  } finally { isUpdating = false; activeAnchor = null; updating.stop(); }
 }

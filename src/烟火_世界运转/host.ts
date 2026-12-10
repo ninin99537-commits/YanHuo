@@ -38,7 +38,7 @@ interface HostChat {
 interface HostEvents {
     onMessageReceived(listener: (messageId: number) => void): EventOnReturn;
     onMessageDeleted(listener: () => void): EventOnReturn;
-    onMessageSwiped(listener: () => void): EventOnReturn;
+    onMessageSwiped(listener: (messageId?: number) => void): EventOnReturn;
     onChatChanged(listener: (chatId: string) => void): EventOnReturn;
     /** 广播跨插件轻量通知事件（供星晷状态栏等毫秒级刷新；假宿主可省略） */
     emit?(eventName: string, payload?: unknown): void;

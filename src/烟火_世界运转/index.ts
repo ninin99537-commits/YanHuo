@@ -2,7 +2,7 @@ import { setActivePinia } from 'pinia';
 import { pinia } from './pinia';
 import { getSettings } from './settings';
 import { captureConsole, STORAGE_KEY, useDebugStore, useStateStore } from './state';
-import { updateWorld, 取消世界推进 } from './update';
+import { updateWorld, 取消世界推进, 当前推进锚点, 切分支应忽略 } from './update';
 import { syncWorldbookEntry } from './inject';
 import { useHost } from './host';
 import { 有世界数据 } from './世界数据';
@@ -138,7 +138,15 @@ $(() => {
       if (ticket === epoch) refreshAfterFloorChange();
     }, 2000);
   });
-  useHost().events.onMessageSwiped(() => {
+  useHost().events.onMessageSwiped((messageId?: number) => {
+    let lastId = -1;
+    try { lastId = useHost().chat.lastMessageId(); } catch { /* 忽略 */ }
+    if (切分支应忽略(messageId, {
+      activeAnchor: 当前推进锚点(),
+      loadedAnchor: useStateStore().data.锚点楼层,
+      slowStep: getSettings().运转.慢一步,
+      lastMessageId: lastId,
+    })) return;
     clearPendingRefresh();
     refreshAfterFloorChange();
   });

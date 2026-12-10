@@ -688,7 +688,7 @@ export function 保底世界时间(
   oldWorldTime: string,
   constraint?: 世界时间约束,
 ): { 时间: string; 备注: string | null } {
-  const 原值 = String(worldTime ?? '').trim();
+  const 原值 = String(worldTime ?? '').trim().replace(/(^|[\s·T日号])24:00(?=[^\d]|$)/g, '$123:59');
   const 旧文本 = String(oldWorldTime ?? '').trim();
   const 诊断 = constraint ? 校验世界时间(原值, constraint) : null;
   if (解析日期(原值)) {
@@ -751,6 +751,7 @@ export function 提取时分分钟(text: unknown): number | null {
   if (!m) return null;
   const h = Number(m[1]);
   const min = Number(m[2]);
+  if (h === 24 && min === 0) return 23 * 60 + 59;
   if (h < 0 || h > 23 || min < 0 || min > 59) return null;
   return h * 60 + min;
 }

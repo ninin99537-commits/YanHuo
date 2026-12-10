@@ -138,7 +138,7 @@ function 事件文本(event: WorldEvent, 带背景: boolean, 标注 = ''): strin
     .filter(键 => (带背景 || 键 !== '背景') && (!省略渠道 || 键 !== '渠道'))
     .map(键 => [注入标签[键] ?? 键, (event as unknown as Record<string, unknown>)[键]] as const)
     .filter(([, 值]) => !!值)
-    .map(([标签, 值]) => `${标签}：${String(值)}`);
+    .map(([标签, 值]) => `${标签}：${标签 === '时间' ? String(值).replace(/(^|[\s·T日号])24:00(?=[^\d]|$)/g, '$123:59') : String(值)}`);
   return `${event.标题}（${event.阶段}${标注}）\n` + 行.join('\n');
 }
 
@@ -153,7 +153,7 @@ function 渠道标注词(闻: 所闻): '公告' | '业内' | '传言' {
 function 传闻文本(event: WorldEvent, 闻: 所闻): string {
   const 行 = ([['时间', 闻.听到时间], ['地点', event.地点], ['当地所闻', 闻.听到变化], ['归属', event.组织], ['代表人物', event.代表人物]] as const)
     .filter(([, 值]) => !!值)
-    .map(([标签, 值]) => `${标签}：${String(值)}`);
+    .map(([标签, 值]) => `${标签}：${标签 === '时间' ? String(值).replace(/(^|[\s·T日号])24:00(?=[^\d]|$)/g, '$123:59') : String(值)}`);
   return `${event.标题}（外地传来 · 约${闻.距今天数}天前的消息 · ${渠道标注词(闻)}）\n` + 行.join('\n');
 }
 

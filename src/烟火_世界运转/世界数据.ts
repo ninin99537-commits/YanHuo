@@ -57,6 +57,7 @@ export function normalizeEvent(raw: any, worldTime: string, old?: WorldEvent): (
     }
     if ((old as any)?.[key] != null) optional[key] = 合并文本(undefined, (old as any)[key], key);
   }
+  if (optional.下次判定时间) optional.下次判定时间 = optional.下次判定时间.replace(/(^|[\s·T日号])24:00(?=[^\d]|$)/g, '$123:59');
   // 结束原因只属于已结束的事态；活跃事件上留着上一轮的原因会让下一轮误读成"已经结束"
   const 阶段值 = 文本(迁移枚举值(raw.阶段)) || old?.阶段 || '进行中';
   if (optional.结束原因 && 阶段值 !== '已结束') delete optional.结束原因;

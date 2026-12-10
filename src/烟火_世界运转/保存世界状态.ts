@@ -273,7 +273,7 @@ function 重建事件(列表: unknown[]): WorldEvent[] {
     结果.push({
       id: String(原.id ?? ''),
       ...(字段 as unknown as Omit<WorldEvent, 'id' | '演变'>),
-      ...Object.fromEntries((['结束原因', '等待条件', '下次判定时间'] as const).filter(key => typeof 原[key] === 'string').map(key => [key, 原[key]])),
+      ...Object.fromEntries((['结束原因', '等待条件', '下次判定时间'] as const).filter(key => typeof 原[key] === 'string').map(key => [key, key === '下次判定时间' ? 原[key]!.replace(/(^|[\s·T日号])24:00(?=[^\d]|$)/g, '$123:59') : 原[key]])),
       // v2.9.3 到期判定: 脚本独占字段, 形状对才带(到期是字符串、结果是三选一), 否则丢弃 —— 下一轮到期会重掷
       ...(原.判定 && typeof 原.判定 === 'object' && typeof 原.判定.到期 === 'string' && 判定结果表.includes(原.判定.结果)
         ? { 判定: { 到期: 原.判定.到期, 结果: 原.判定.结果 } }
@@ -340,7 +340,7 @@ export function sanitizeSnapshot(原快照: Record<string, any>, 池: 归档池 
   if (缺失.length) console.warn(`[烟火] 快照引用的 ${缺失.length} 条归档在归档池里找不到, 已略过: ${缺失.slice(0, 5).join(', ')}${缺失.length > 5 ? ' …' : ''}`);
   if (snapshot.世界 && typeof snapshot.世界 === 'object') {
     data.世界 = {
-      时间: String(snapshot.世界.时间 ?? ''),
+      时间: String(snapshot.世界.时间 ?? '').replace(/(^|[\s·T日号])24:00(?=[^\d]|$)/g, '$123:59'),
       氛围: String(snapshot.世界.氛围 ?? ''),
     };
     // v2.9.1 主角所在: 有非空字符串才带出来(旧快照读回的形状与以前逐字一致)

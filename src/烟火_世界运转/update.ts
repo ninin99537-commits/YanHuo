@@ -158,7 +158,8 @@ export async function updateWorld(force = false): Promise<推进结果> {
     inputOrigins = input.recent.map(row => 绑定楼层(row.message_id));
     const fingerprint = 计算处理签名(JSON.stringify([origin.楼层, origin.分支, input.recent.map(row => [row.message_id, row.原文]), input.context, input.recall]));
     if (!force && saved.处理到楼层 >= anchor && saved.处理签名 === fingerprint) return { 状态: '跳过', 说明: '这份聊天分支和完整正文已经处理，不重复推进' };
-    const timeRows = force && saved.锚点楼层 === anchor ? input.recent.map(row => row.正文)
+    const timeRows = force && saved.锚点楼层 === anchor
+      ? input.recent.filter(row => row.message_id === anchor).map(row => row.正文)
       : input.recent.filter(row => data.锚点楼层 < 0 || input.unprocessedIds.includes(row.message_id)).map(row => row.正文);
     const timeConstraint = 建立世界时间约束(timeRows.length ? timeRows : [input.latestReply], data.世界.时间);
     const crossed = 算跨世界日(timeConstraint, data.世界.时间);

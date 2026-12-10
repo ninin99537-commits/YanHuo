@@ -89,10 +89,16 @@ export function 实际传播(event: Pick<WorldEvent, '传播' | '规模'>): 传�
   return 原 === '本地' ? '区域' : '全域';
 }
 
-/** 要几个世界日传到; null = 传不到(传播为本地的事出不了当地, 区域的事到不了远方)。 */
+/** 要几个世界日传到; null = 传不到(古代本地事出不了当地, 现代/近代邻近片区本地事可跨区传闻, 区域事到不了远方)。 */
 export function 时滞天数(等级: 传播等级, 关系: 地缘关系, 速度: Exclude<传讯速度, '未选'>): number | null {
   if (关系 === '本地') return 0;
-  if (等级 === '本地') return null;
+  if (等级 === '本地') {
+    if (关系 === '邻近') {
+      if (速度 === '现代') return 0;
+      if (速度 === '近代') return 1;
+    }
+    return null;
+  }
   if (等级 === '区域') return 关系 === '邻近' ? 传讯时滞表[速度].区域 : null;
   return 传讯时滞表[速度].全域;
 }
@@ -133,11 +139,13 @@ export interface 传播上下文 {
  */
 export function 推算所闻(event: WorldEvent, 上下文: 传播上下文): 所闻 {
   const 关系 = 判地缘(event, 上下文.data, 上下文.主角所在);
-  const 时滞 = 时滞天数(实际传播(event), 关系, 上下文.速度);
+  const 传播等级值 = 实际传播(event);
+  const 时滞 = 时滞天数(传播等级值, 关系, 上下文.速度);
   const 原始渠道 = 规范化渠道值(event.渠道);
   const 公告 = 原始渠道 === '公告';
   if (时滞 == null) return { 到达: false, 最新: false, 关系, 公告, 渠道性质: 原始渠道, 原因: '传不到' };
-  const 辗转 = 关系 !== '本地' && 时滞 > 0;
+  const 跨区本地降格 = 传播等级值 === '本地' && 关系 === '邻近';
+  const 辗转 = (关系 !== '本地' && 时滞 > 0) || 跨区本地降格;
   const 渠道性质: 事件渠道 = 辗转 ? '风闻' : 原始渠道;
   const 有效公告 = 渠道性质 === '公告';
   const 最近天 = 解析日期(event.时间)?.天;

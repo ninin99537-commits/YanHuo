@@ -332,9 +332,17 @@ function 剥离回忆协议块(文本: string): string {
 }
 
 function 最新正文段(reply: string): string {
-  const marker = '【最新回复】';
-  const index = reply.lastIndexOf(marker);
-  return index >= 0 ? reply.slice(index + marker.length) : reply;
+  const markers = ['【本轮最新回复】', '【最新回复】'];
+  let bestIndex = -1;
+  let bestLen = 0;
+  for (const marker of markers) {
+    const idx = reply.lastIndexOf(marker);
+    if (idx > bestIndex) {
+      bestIndex = idx;
+      bestLen = marker.length;
+    }
+  }
+  return bestIndex >= 0 ? reply.slice(bestIndex + bestLen) : reply;
 }
 
 /** 一条或多条新正文 → 要分析的正文段(每条各自只取最新回复段) */
@@ -403,21 +411,37 @@ function 属于独立叙述(段文: string, 段起: number, index: number): bool
   return /(?:后|过后|次日|翌日|隔日|转天|第二日|第二天|来到|已是|到了|时至|转眼|过了|又过)\s*[，,]?\s*$/.test(前);
 }
 
-/** 正文里所有合法绝对日期(带位置) */
-function 找日期们(text: string): Array<{ index: number; date: 日期值 }> {
-  const 结果: Array<{ index: number; end: number; date: 日期值 }> = [];
+type 识别日期项 = {
+  index: number;
+  end: number;
+  date: 日期值;
+  是区间终点: boolean;
+};
+
+/** 两个日期之间的间隔是否属于明确的向后时间区间连接（如 `-`、`至`、`到`、`~` 或 `(星期二)☆17:50-`） */
+function 是区间连接(gap: string): boolean {
+  if (!gap || gap.length > 40) return false;
+  if (/[。！？；;\n“”「」『』"]/.test(gap)) return false;
+  return /[-—–~～至到]\s*$/.test(gap);
+}
+
+/** 正文里所有合法日期(含绝对日期与可继承年份的无年份月日, 带位置与区间终点标记) */
+function 找日期们(text: string, 基准年?: number): 识别日期项[] {
+  type 完整候选 = { index: number; end: number; date: 日期值; 无年份: false };
+  type 无年候选 = { index: number; end: number; 月: number; 日: number; 无年份: true };
+  const 完整们: 完整候选[] = [];
   for (const match of text.matchAll(/(\d{4})年(\d{1,2})月(\d{1,2})[日号]/g)) {
     const date = 合法日期(Number(match[1]), Number(match[2]), Number(match[3]));
     if (date) {
       const index = match.index ?? 0;
-      结果.push({ index, end: index + match[0].length, date });
+      完整们.push({ index, end: index + match[0].length, date, 无年份: false });
     }
   }
   for (const match of text.matchAll(/(?:^|[^\d])(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[^\d]|$)/g)) {
     const date = 合法日期(Number(match[1]), Number(match[2]), Number(match[3]));
     if (date) {
       const index = (match.index ?? 0) + match[0].indexOf(match[1]);
-      结果.push({ index, end: index + `${match[1]}-${match[2]}-${match[3]}`.length, date });
+      完整们.push({ index, end: index + `${match[1]}-${match[2]}-${match[3]}`.length, date, 无年份: false });
     }
   }
   for (const match of text.matchAll(new RegExp(年号纪年式.source, 'g'))) {
@@ -425,10 +449,67 @@ function 找日期们(text: string): Array<{ index: number; date: 日期值 }> {
     if (!date) continue;
     const index = match.index ?? 0;
     const end = index + match[0].length;
-    if (结果.some(r => index < r.end && end > r.index)) continue;
-    结果.push({ index, end, date });
+    if (完整们.some(r => index < r.end && end > r.index)) continue;
+    完整们.push({ index, end, date, 无年份: false });
   }
-  return 结果.sort((a, b) => a.index - b.index).map(({ index, date }) => ({ index, date }));
+
+  const 无年们: 无年候选[] = [];
+  const 与已有重叠 = (index: number, end: number) =>
+    完整们.some(r => index < r.end && end > r.index) || 无年们.some(r => index < r.end && end > r.index);
+  const 前接年份 = (index: number) => /年[\s·\-/]*$/.test(text.slice(Math.max(0, index - 4), index));
+
+  // 1. 数字中文月日: 12月15日 / 10月16号
+  for (const match of text.matchAll(/(?:^|[^\d])(\d{1,2})月(\d{1,2})[日号]/g)) {
+    const index = (match.index ?? 0) + match[0].indexOf(match[1]);
+    const end = (match.index ?? 0) + match[0].length;
+    if (与已有重叠(index, end) || 前接年份(index)) continue;
+    const 月 = Number(match[1]);
+    const 日 = Number(match[2]);
+    if (月 >= 1 && 月 <= 12 && 日 >= 1 && 日 <= 31) 无年们.push({ index, end, 月, 日, 无年份: true });
+  }
+  // 2. 数字连字符月日: 12-15 / 01-05（排除带量词/单位的数值区间如 10-15天/人/万）
+  for (const match of text.matchAll(/(?:^|[^\d.:/年])(\d{1,2})-(\d{1,2})(?=[^\d\-./:天日周月年时分秒点人个件条次米元万亿千百%％岁层楼排座名]|$)/g)) {
+    const index = (match.index ?? 0) + match[0].indexOf(match[1]);
+    const end = index + `${match[1]}-${match[2]}`.length;
+    if (与已有重叠(index, end) || 前接年份(index)) continue;
+    const 月 = Number(match[1]);
+    const 日 = Number(match[2]);
+    if (月 >= 1 && 月 <= 12 && 日 >= 1 && 日 <= 31) 无年们.push({ index, end, 月, 日, 无年份: true });
+  }
+  // 3. 中文月日: 十二月十五日 / 正月初五日 / 腊月廿三号
+  for (const match of text.matchAll(/([正元腊冬一二三四五六七八九十]{1,2})月(初?[一二三四五六七八九十廿卅]{1,3})[日号]/g)) {
+    const index = match.index ?? 0;
+    const end = index + match[0].length;
+    if (与已有重叠(index, end) || 前接年份(index)) continue;
+    const 月 = 解析中文小整数(match[1]);
+    const 日 = 解析中文小整数(match[2]);
+    if (月 != null && 日 != null && 月 >= 1 && 月 <= 12 && 日 >= 1 && 日 <= 31) {
+      无年们.push({ index, end, 月, 日, 无年份: true });
+    }
+  }
+
+  const 全部: Array<完整候选 | 无年候选> = [...完整们, ...无年们].sort((a, b) => a.index - b.index);
+  const 结果: 识别日期项[] = [];
+  let 最近年份 = 基准年;
+  for (const 项 of 全部) {
+    const 上一个 = 结果[结果.length - 1];
+    const 是区间终点 = !!上一个 && 是区间连接(text.slice(上一个.end, 项.index));
+    if (!项.无年份) {
+      最近年份 = 项.date.年;
+      结果.push({ index: 项.index, end: 项.end, date: 项.date, 是区间终点 });
+      continue;
+    }
+    const 承接年 = 是区间终点 && 上一个 ? 上一个.date.年 : 最近年份;
+    if (承接年 == null) continue;
+    let 年 = 承接年;
+    if (是区间终点 && 上一个 && (项.月 < 上一个.date.月 || (项.月 === 上一个.date.月 && 项.日 < 上一个.date.日))) {
+      年 = 上一个.date.年 + 1;
+    }
+    const date = 合法日期(年, 项.月, 项.日);
+    if (!date) continue;
+    结果.push({ index: 项.index, end: 项.end, date, 是区间终点 });
+  }
+  return 结果;
 }
 
 /**
@@ -481,28 +562,43 @@ function 合并跳跃(列表: 时间跳跃[]): 时间跳跃 | null {
 }
 
 /** 一段正文的时间证据(逐条; 日期与前后的跳跃都在里面) */
-function 单段证据(正文: string): 时间证据[] {
+function 单段证据(正文: string, 基准年?: number): 时间证据[] {
   const 结果: 时间证据[] = [];
   const 文本 = 归一跳跃词(剥离回忆协议块(正文));
   if (!文本.trim())
     return 结果;
   const 引号 = 引号区间(文本);
-  for (const { index, date } of 找日期们(文本)) {
+  let 上一日期来源: 时间证据['来源'] | null = null;
+  for (const { index, date, 是区间终点 } of 找日期们(文本, 基准年)) {
     const { 起, 文: 段文 } = 所在段(文本, index);
     if (紧跟在场景标记后(文本, index)) {
       结果.push({ 文本: 段文, 日期: date, 跳跃: null, 来源: '场景标记', 未采纳原因: null });
+      上一日期来源 = '场景标记';
+      continue;
+    }
+    if (是区间终点 && 上一日期来源 === '场景标记' && !在引号内(引号, index)) {
+      结果.push({ 文本: 段文, 日期: date, 跳跃: null, 来源: '场景标记', 未采纳原因: null });
+      上一日期来源 = '场景标记';
       continue;
     }
     const 原因 = 排除原因(段文, index, 引号);
     if (原因) {
       结果.push({ 文本: 段文, 日期: date, 跳跃: null, 来源: '未采纳', 未采纳原因: 原因 });
+      上一日期来源 = '未采纳';
+      continue;
+    }
+    if (是区间终点 && 上一日期来源 === '叙述日期') {
+      结果.push({ 文本: 段文, 日期: date, 跳跃: null, 来源: '叙述日期', 未采纳原因: null });
+      上一日期来源 = '叙述日期';
       continue;
     }
     if (!属于独立叙述(段文, 起, index)) {
       结果.push({ 文本: 段文, 日期: date, 跳跃: null, 来源: '未采纳', 未采纳原因: '非场景位置' });
+      上一日期来源 = '未采纳';
       continue;
     }
     结果.push({ 文本: 段文, 日期: date, 跳跃: null, 来源: '叙述日期', 未采纳原因: null });
+    上一日期来源 = '叙述日期';
   }
   for (const { index, 跳跃 } of 找跳跃们(文本)) {
     const { 文: 段文 } = 所在段(文本, index);
@@ -517,16 +613,22 @@ function 单段证据(正文: string): 时间证据[] {
 }
 
 /** 一条或多条新正文 → 逐段的时间证据(按正文先后顺序摊平) */
-function 分段证据(reply: string | readonly string[]): 时间证据[][] {
-  return 正文段列表(reply).map(单段证据);
+function 分段证据(reply: string | readonly string[], 基准年?: number): 时间证据[][] {
+  let 当前年 = 基准年;
+  return 正文段列表(reply).map(段 => {
+    const 证据 = 单段证据(段, 当前年);
+    const 有效日期 = 证据.filter(条 => (条.来源 === '场景标记' || 条.来源 === '叙述日期') && 条.日期);
+    if (有效日期.length > 0) 当前年 = 有效日期[有效日期.length - 1].日期!.年;
+    return 证据;
+  });
 }
 
 /**
  * 从新正文里提取**结构化的时间证据**(只认当前场景/叙述, 引述·回忆·未来约定记成"未采纳")。
  * 主代理可以直接读它做诊断; `建立世界时间约束` 也走这一条, 保证两边口径一样。
  */
-export function 提取正文时间证据(reply: string | readonly string[]): 时间证据[] {
-  return 分段证据(reply).flat();
+export function 提取正文时间证据(reply: string | readonly string[], oldWorldTime?: string): 时间证据[] {
+  return 分段证据(reply, 解析日期(oldWorldTime)?.年).flat();
 }
 
 /**
@@ -534,8 +636,8 @@ export function 提取正文时间证据(reply: string | readonly string[]): 时
  * 场景时间标记优先; 没有标记时取**最先出现的独立叙述日期**(正文顶部通常就是场景时间)。
  * 引述/回忆/未来约定里的日期不会在这里冒出来。
  */
-export function 提取正文日期(reply: string | readonly string[]): 日期值 | null {
-  const 证据 = 提取正文时间证据(reply);
+export function 提取正文日期(reply: string | readonly string[], oldWorldTime?: string): 日期值 | null {
+  const 证据 = 提取正文时间证据(reply, oldWorldTime);
   const 场景 = 证据.find(条 => 条.来源 === '场景标记' && 条.日期);
   if (场景?.日期)
     return 场景.日期;
@@ -569,7 +671,7 @@ const 中文数: Record<string, number> = { 一: 1, 二: 2, 两: 2, 三: 3, 四:
  * 【较早回复 n】/【最新回复】 的一整段 —— 两种形状都吃得下。
  */
 export function 建立世界时间约束(reply: string | readonly string[], oldWorldTime: string): 世界时间约束 {
-  const 各段 = 分段证据(reply);
+  const 各段 = 分段证据(reply, 解析日期(oldWorldTime)?.年);
   const 证据 = 各段.flat();
   const 未采纳原因 = [...new Set(证据.filter(条 => 条.来源 === '未采纳' && 条.未采纳原因).map(条 => 条.未采纳原因!))];
   const 排除说明 = 未采纳原因.length > 0

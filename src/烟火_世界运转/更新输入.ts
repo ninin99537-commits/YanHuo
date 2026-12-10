@@ -330,8 +330,18 @@ export function 收集推进输入(messages: readonly 推进消息[], options: �
   if (空正文.length > 0)
     warnings.push(`楼层 ${空正文.map(楼层 => `#${楼层.message_id}`).join('、')} 在剥掉回忆块/标签过滤后没有正文: 原文仍完整保留, 但这一条对模型只剩空壳。`);
 
+  let 已处理序 = 0;
+  let 新增序 = 0;
   const reply = recent
-    .map((楼层, index) => `【${index === recent.length - 1 ? '最新回复' : `较早回复 ${index + 1}`}】\n${楼层.正文}`)
+    .map((楼层, index) => {
+      const 是已处理 = initialized && 楼层.message_id <= processedFloor;
+      const 标签 = 是已处理
+        ? `已处理上下文 ${++已处理序}（仅供衔接，勿重复推进）`
+        : index === recent.length - 1
+          ? '本轮最新回复'
+          : `本轮新增回复 ${++新增序}`;
+      return `【${标签}】\n${楼层.正文}`;
+    })
     .join('\n\n');
   const latestReply = recent[recent.length - 1].正文;
 

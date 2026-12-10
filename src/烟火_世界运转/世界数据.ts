@@ -17,6 +17,8 @@ export function pickEnum<T extends string>(value: unknown, allowed: readonly T[]
   const 值 = String(迁移枚举值(value) ?? '').trim();
   return (allowed as readonly string[]).includes(值) ? 值 as T : 迁移枚举值(fallback) as T;
 }
+const 清洗24点 = (值: string) => 值.replace(/(^|[\s·T日号])24:00(?=[^\d]|$)/g, '$123:59');
+
 function 文本(value: unknown, field = '字段'): string {
   if (value != null && typeof value === 'object') throw Error(`「${field}」应为完整文本，不接受对象或数组`);
   return String(value ?? '').trim();
@@ -236,10 +238,15 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
     const item: WorldEvent = { ...fields, id: old?.id || 签事件id(), 演变: evolution };
     // 事件.时间 = 最近一次进展：AI 显式给了时间就用它；没给时，有实质变化才更新为本次世界时间，
     // 没有实质变化则保留旧时间，避免把静止档案伪装成"刚发生"。
-    const 显式给了时间 = 文本(raw.时间) !== '';
+    // 若旧事件本轮有实质 change，但模型把旧的 下次判定时间 误填进 事件.时间 且早于本轮世界时间，自动校准为本轮世界时间防止拉低时效分。
+    const 显式时间文本 = 清洗24点(文本(raw.时间));
+    const 显式给了时间 = 显式时间文本 !== '';
     const 有实质变化 = !!change || (old ? item.阶段 !== old.阶段 || item.描述 !== old.描述 : true);
     if (old && !显式给了时间 && !有实质变化) item.时间 = old.时间;
     if (old && !显式给了时间 && 有实质变化) item.时间 = time;
+    if (old && change && 显式给了时间 && old.下次判定时间 && 显式时间文本 === 清洗24点(old.下次判定时间) && 已过时刻(time, 显式时间文本)) {
+      item.时间 = time;
+    }
     if (old) {
       used.add(old);
       const 阶段没依据 = item.阶段 !== old.阶段 && !(item.结束原因 || change);
@@ -481,7 +488,7 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
     const oldMap = new Map(occasions.map(e => [e.名称, e]));
     for (const [name, raw] of rawMap) {
       const old = oldMap.get(name);
-      const item: WorldOccasion = { 名称: name, 周期: 合并文本(raw.周期, old?.周期, '周期'), 时间: 合并文本(raw.时间, old?.时间, '时间'), 概况: 合并文本(raw.概况, old?.概况, '概况') };
+      const item: WorldOccasion = { 名称: name, 周期: 合并文本(raw.周期, old?.周期, '周期'), 时间: 清洗24点(合并文本(raw.时间, old?.时间, '时间')), 概况: 合并文本(raw.概况, old?.概况, '概况') };
       // 每日例行作息（晨鼓/暮鼓/宵禁/开闭市等）不具备阶段性日程价值，且公开摘要与面板近期日程本就不展示周期=每天的条目；直接拒收新入库的每日作息，免占日程槽位
       if (/^(?:每天|每日|日常|天天)$/.test(String(item.周期 ?? '').trim())) {
         if (!old) {
@@ -504,6 +511,7 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
     }
     const 一次性周期 = /^(?:一次性|单次|一次|仅一次|仅此一次|非周期|不重复|无)?$/;
     occasions = occasions.filter(item => {
+      if (item.时间) item.时间 = 清洗24点(item.时间);
       const date = 解析日期(item.时间);
       if (!newDate || !date) return true;
       const 是单次 = 一次性周期.test(String(item.周期 ?? '').trim());
@@ -517,8 +525,8 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
       // 周期项不能永远停在同一个旧日期：到点后按周期顺延到下一次发生时间。
       const 下一 = 下一次日程日期(item.时间, item.周期, newDate.天);
       if (下一) {
-        item.时间 = 下一;
-        notes.push(`日程「${item.名称}」已过，按周期「${item.周期}」顺延到下一次 ${下一}`);
+        item.时间 = 清洗24点(下一);
+        notes.push(`日程「${item.名称}」已过，按周期「${item.周期}」顺延到下一次 ${item.时间}（若名称或概况含旧月份/旧季节词，请同步刷新为通用周期描述）`);
       }
       else {
         notes.push(`日程「${item.名称}」已过，但周期「${item.周期}」或日期无法按公历解析，保留原写法，请人工确认`);

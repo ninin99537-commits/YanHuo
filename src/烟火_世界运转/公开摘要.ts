@@ -131,14 +131,33 @@ export function 选注入事件(候选: readonly WorldEvent[], 条数: number, �
     .map(row => row.event);
 }
 
-/** 一条事件的注入文本: 字段与顺序来自 事件层.注入列; 带背景=false 时去掉「背景」。空字段不写; 标题来路已含渠道性质标注时不再重复输出「渠道」行。 */
+/** 一条事件的注入文本: 字段与顺序来自 事件层.注入列; 带背景=false 时去掉「背景」。空字段不写; 标题来路已含渠道性质标注时不再重复输出「渠道」行。
+ *  若 event.演变 非空且末步变化未被 描述 包含，在「当前：」后追加「最新进展（时间）：变化」。 */
 function 事件文本(event: WorldEvent, 带背景: boolean, 标注 = ''): string {
   const 省略渠道 = !!标注;
-  const 行 = (事件层.注入列 ?? [])
-    .filter(键 => (带背景 || 键 !== '背景') && (!省略渠道 || 键 !== '渠道'))
-    .map(键 => [注入标签[键] ?? 键, (event as unknown as Record<string, unknown>)[键]] as const)
-    .filter(([, 值]) => !!值)
-    .map(([标签, 值]) => `${标签}：${标签 === '时间' ? String(值).replace(/(^|[\s·T日号])24:00(?=[^\d]|$)/g, '$123:59') : String(值)}`);
+  const 洗24 = (值: string) => 值.replace(/(^|[\s·T日号])24:00(?=[^\d]|$)/g, '$123:59');
+  const 行: string[] = [];
+  const 末步 = event.演变?.length ? event.演变[event.演变.length - 1] : null;
+  const 末变化 = String(末步?.变化 ?? '').trim();
+  const 描述文本 = String(event.描述 ?? '').trim();
+  const 需补进展 = !!末步 && !!末变化 && !描述文本.includes(末变化);
+  const 末时间 = 末步 ? 洗24(String(末步.时间 ?? '').trim()) : '';
+  const 进展行 = 需补进展 ? (末时间 ? `最新进展（${末时间}）：${末变化}` : `最新进展：${末变化}`) : '';
+  let 已插进展 = false;
+  for (const 键 of 事件层.注入列 ?? []) {
+    if (!带背景 && 键 === '背景') continue;
+    if (省略渠道 && 键 === '渠道') continue;
+    const 标签 = 注入标签[键] ?? 键;
+    const 值 = (event as unknown as Record<string, unknown>)[键];
+    if (值) {
+      行.push(`${标签}：${标签 === '时间' ? 洗24(String(值)) : String(值)}`);
+    }
+    if (键 === '描述' && 进展行) {
+      行.push(进展行);
+      已插进展 = true;
+    }
+  }
+  if (进展行 && !已插进展) 行.push(进展行);
   return `${event.标题}（${event.阶段}${标注}）\n` + 行.join('\n');
 }
 
@@ -198,6 +217,7 @@ const 一次性周期式 = /^(?:一次性|单次|一次|仅一次|仅此一次|�
  *  一次性日程同日已过 HH:MM 则不再注入、范围对得上; 按天数排, 最多 日程注入条数 条。 */
 export function 取近期日程(data: WorldData, settings: Settings, 今: number | undefined, 主角所在: string): { 日程: WorldData['日程'][number]; 差: number }[] {
   if (settings.运转.世界日程 === false || 今 == null) return [];
+  const 洗24 = (值: string) => 值.replace(/(^|[\s·T日号])24:00(?=[^\d]|$)/g, '$123:59');
   const 近: { 日程: WorldData['日程'][number]; 差: number }[] = [];
   for (const 日程 of data.日程 ?? []) {
     const 周期 = String(日程.周期 ?? '').trim();
@@ -207,7 +227,10 @@ export function 取近期日程(data: WorldData, settings: Settings, 今: number
     const 天 = 解析日期(日程.时间)?.天;
     if (天 == null) continue;
     const 差 = Math.round((天 - 今) / 一日毫秒);
-    if (差 >= 0 && 差 <= 日程注入窗口天数) 近.push({ 日程, 差 });
+    if (差 >= 0 && 差 <= 日程注入窗口天数) {
+      const 清洗项 = 日程.时间?.includes('24:00') ? { ...日程, 时间: 洗24(日程.时间) } : 日程;
+      近.push({ 日程: 清洗项, 差 });
+    }
   }
   近.sort((a, b) => a.差 - b.差).splice(日程注入条数);
   return 近;
@@ -217,8 +240,9 @@ export function 取近期日程(data: WorldData, settings: Settings, 今: number
 function 近期日程段(data: WorldData, settings: Settings, 今: number | undefined, 主角所在: string): string | null {
   const 近 = 取近期日程(data, settings, 今, 主角所在);
   if (!近.length) return null;
+  const 洗24 = (值: string) => 值.replace(/(^|[\s·T日号])24:00(?=[^\d]|$)/g, '$123:59');
   return '【近期日程】\n' + 近.map(({ 日程, 差 }) =>
-    `${日程.名称}（${相对日(差)}${日程.周期 ? `，${日程.周期}` : ''}${范围标注(日程.范围, 主角所在)}）${日程.概况 ? `：${日程.概况}` : ''}`).join('\n');
+    `${洗24(日程.名称)}（${相对日(差)}${日程.周期 ? `，${日程.周期}` : ''}${范围标注(日程.范围, 主角所在)}）${日程.概况 ? `：${洗24(日程.概况)}` : ''}`).join('\n');
 }
 
 /** 数据变化(注入与面板共用, v2.9.7 抽出): 指标层开着、趋势不是平稳、这一条有内容、范围对得上;
@@ -252,6 +276,25 @@ function 数据变化段(data: WorldData, settings: Settings, 主角所在: stri
     const 片段 = [指标.值, 指标.趋势, 范围标注(指标.范围, 主角所在).slice(1)].filter(Boolean).join('，');
     return `${名}：${片段}${指标.说明 ? `${片段 ? '。' : ''}${指标.说明}` : ''}`;
   }).join('\n');
+}
+
+/** 【时代风向】: 最多 3 条有实质进展（无进展则取概况）的形势，严禁透传走向与背景；受 世界形势 开关控制 */
+function 时代风向段(data: WorldData, settings: Settings): string | null {
+  if (settings.运转.世界形势 === false) return null;
+  const 候选: { 名: string; 文本: string; 有进展: boolean; 序: number }[] = [];
+  let 序 = 0;
+  for (const [原名, 项] of Object.entries(data.形势 ?? {})) {
+    const 名 = 原名.trim();
+    if (!名 || !项) continue;
+    const 进展 = String(项.进展 ?? '').trim();
+    const 概况 = String(项.概况 ?? '').trim();
+    const 文本 = 进展 || 概况;
+    if (!文本) continue;
+    候选.push({ 名, 文本, 有进展: !!进展, 序: 序++ });
+  }
+  if (!候选.length) return null;
+  候选.sort((a, b) => Number(b.有进展) - Number(a.有进展) || a.序 - b.序);
+  return '【时代风向】\n' + 候选.slice(0, 3).map(item => `- ${item.名}：${item.文本}`).join('\n');
 }
 
 /** 公共输出只由已标记公开的事件及其公开后果派生；不透传可能复写秘密的总览/组织暗流。 */
@@ -311,14 +354,20 @@ export function 构建公开摘要(data: WorldData, settings: Settings, 选项: 
   const 最近了结 = 蓝灯了结.slice(-Math.min(2, 保留条数));
   const 了结Ids = 最近了结.map(事件键);
 
+  const 天时 = 取天时氛围(data.世界.时间 || '');
+  const 氛围 = String(data.世界.氛围 ?? '').trim();
+  const 抬头行 = [
+    `世界时间：${data.世界.时间 || '未知'}${主角所在 ? ` ｜ 主角所在：${主角所在}` : ''}${天时 ? ` ｜ ${天时.标签}` : ''}`,
+    ...(氛围 ? [`世界氛围：${氛围}`] : []),
+  ].join('\n');
   const lines = [
     '[烟火 · 世界动向]',
-    '以下为世界公共动态。角色只能通过耳闻、告示、传言等合理渠道自然得知并议论，不可凭空全知，也不要生硬地大段播报。',
+    '以下为世界公共气候与动态。请将天时、时代风向与周边动态作为环境底色、街谈巷议或手机/报刊/告示碎片自然渗入叙事，形成远近景层次；角色只能通过合理渠道得知并议论，不可凭空全知，也不要生硬地大段播报。',
     ...(判定.生效 ? ['标"传言"的说法可能走样；标"约N天前的消息"的是所在地最近听到的，远方此刻可能已经变了。'] : []),
-    `世界时间：${data.世界.时间 || '未知'}${主角所在 ? ` ｜ 主角所在：${主角所在}` : ''}`,
+    抬头行,
   ];
-  // v2.9.1 三段当地人看得见的东西: 所在地 / 近期日程 / 数据变化(各自有条件, 没有就整段不出)
-  for (const 段 of [所在地段(data, 主角所在), 近期日程段(data, settings, 今, 主角所在), 数据变化段(data, settings, 主角所在)]) {
+  // 蓝灯结构段: 所在地 / 时代风向 / 近期日程 / 数据变化(各自有条件, 没有就整段不出)
+  for (const 段 of [所在地段(data, 主角所在), 时代风向段(data, settings), 近期日程段(data, settings, 今, 主角所在), 数据变化段(data, settings, 主角所在)]) {
     if (段) lines.push(段);
   }
   const 地区列表 = Object.entries(data.地区 ?? {}).filter(([名]) => {

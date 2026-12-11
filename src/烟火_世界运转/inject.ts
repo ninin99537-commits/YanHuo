@@ -6,6 +6,9 @@ import { 有世界数据 } from './世界数据';
 import { toastWarning } from './toast';
 import { 串行写世界书 } from '../共用/世界书锁';
 
+const 默认蓝灯顺序 = 99990;
+const 默认绿灯起始顺序 = 99991;
+
 const 绿灯前缀: Record<绿灯条目['角色'], string> = {
   组织: '【烟火】组织·',
   地区: '【烟火】地区·',
@@ -222,6 +225,7 @@ export async function syncWorldbookEntry(data: WorldData, enabled: boolean, sett
         && (
           existing.name !== sanitizeEntryName(existing.name || WORLDBOOK_ENTRY_NAME)
           || existing.content !== content
+          || existing.position?.order === 100
           || !防递归已齐(existing)
           || !烟火标记已齐(existing, { yanhuo: true, yanhuoRole: '简报' })
         ),
@@ -246,6 +250,7 @@ export async function syncWorldbookEntry(data: WorldData, enabled: boolean, sett
                 ...entry,
                 name: sanitizeEntryName(entry.name || WORLDBOOK_ENTRY_NAME),
                 content,
+                ...(entry.position?.order === 100 ? { position: { ...entry.position, order: 默认蓝灯顺序 } } : {}),
                 extra: { ...(entry.extra ?? {}), yanhuo: true, yanhuoRole: '简报' },
                 recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
               };
@@ -288,7 +293,7 @@ export async function syncWorldbookEntry(data: WorldData, enabled: boolean, sett
             keys_secondary: { logic: 'not_any', keys: [] },
             scan_depth: 'same_as_global',
           },
-          position: { type: 'after_character_definition', role: 'system', depth: 0, order: 100 },
+          position: { type: 'after_character_definition', role: 'system', depth: 0, order: 默认蓝灯顺序 },
           recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
           extra: { yanhuo: true, yanhuoRole: '简报' },
         });
@@ -307,7 +312,7 @@ export async function syncWorldbookEntry(data: WorldData, enabled: boolean, sett
             keys_secondary: { logic: 'not_any', keys: [] },
             scan_depth: 'same_as_global',
           },
-          position: { type: 'after_character_definition', role: 'system', depth: 0, order: 101 + i },
+          position: { type: 'after_character_definition', role: 'system', depth: 0, order: 默认绿灯起始顺序 + i },
           recursion: { prevent_incoming: true, prevent_outgoing: true, delay_until: null },
           extra: { yanhuo: true, yanhuoRole: 项.角色, yanhuoKey: 项.键 },
         });

@@ -160,9 +160,9 @@ export function 定主角所在(给值: unknown, 旧值: string | undefined, 地
   return 最后;
 }
 
-/** 周期日程的下一轮日期：支持公历与可解析的年号中文历法(每年/每半年/每季/每月/每两周/每旬/每周/每天)，
+/** 周期日程的下一轮日期与跨过周期数：支持公历与可解析的年号中文历法，
  *  无法解析的历法保持原文不伪造日期；算出来的新日期若仍早于当前世界时间，继续往前推。 */
-function 下一次日程日期(时间: string, 周期: string, 世界日: number): string | null {
+function 算下一次日程(时间: string, 周期: string, 世界日: number): { 时间: string; 跨期数: number } | null {
   const 周期文本 = String(周期 ?? '').trim();
   const 步长 = /每两年|两年/.test(周期文本) ? { 年: 2 }
     : /每年|一年/.test(周期文本) ? { 年: 1 }
@@ -184,7 +184,8 @@ function 下一次日程日期(时间: string, 周期: string, 世界日: number
     if (步长.日) 基准.setUTCDate(基准.getUTCDate() + 步长.日);
     const 下一天: number = 基准.getTime();
     if (下一天 <= 世界日) { 日期 = { 年: 基准.getUTCFullYear(), 月: 基准.getUTCMonth() + 1, 日: 基准.getUTCDate(), 天: 下一天 }; continue; }
-    return 替换日期文本(时间, 基准);
+    const 新时间 = 替换日期文本(时间, 基准);
+    return 新时间 ? { 时间: 新时间, 跨期数: i } : null;
   }
   return null;
 }
@@ -296,20 +297,21 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
   const archivedFactionNames = new Set(archivedFactions.map(f => f.名称));
   const factions: Record<string, WorldFaction> = { ...(oldData.组织 ?? {}) };
   const factionLayer = 取层('组织');
-  const 解体状态 = /^(已解体|已消亡|已解散|已覆灭|已破产|已兼并|已并入|已瓦解|已取缔|已退场|解体|消亡|解散|覆灭|破产)$/;
+  const 解体状态 = /^(已解体|已消亡|已解散|已覆灭|已破产|已兼并|已并入|已瓦解|已取缔|已退场|已淡出|解体|消亡|解散|覆灭|破产|淡出)$/;
   for (const [rawName, raw] of Object.entries(parsed.组织 ?? {})) {
     const name = 文本(rawName);
     if (!name || !对象(raw)) continue;
     const 状态值 = 文本((raw as Record<string, unknown>).状态);
-    const 结束原因 = 文本((raw as Record<string, unknown>).结束原因 ?? (raw as Record<string, unknown>).解体原因 ?? (raw as Record<string, unknown>).消亡原因);
+    const 结束原因 = 文本((raw as Record<string, unknown>).结束原因 ?? (raw as Record<string, unknown>).解体原因 ?? (raw as Record<string, unknown>).消亡原因 ?? (raw as Record<string, unknown>).淡出原因);
     if (解体状态.test(状态值)) {
+      const 是淡出 = /^已?淡出$/.test(状态值);
       const old = factions[name];
-      if (!old) { notes.push(`组织「${name}」不在活跃清单里，无法直接判解体`); continue; }
-      if (!结束原因) { notes.push(`组织「${name}」解体缺少完整结束原因，原组织保留`); continue; }
+      if (!old) { notes.push(`组织「${name}」不在活跃清单里，无法直接判${是淡出 ? '淡出' : '解体'}`); continue; }
+      if (!结束原因) { notes.push(`组织「${name}」${是淡出 ? '淡出' : '解体'}缺少完整结束原因，原组织保留`); continue; }
       const merged = 沿用条目(factionLayer, raw, old as unknown as Record<string, unknown>) as unknown as WorldFaction;
       delete factions[name];
       if (!archivedFactionNames.has(name)) {
-        archivedFactions.push({ 名称: name, ...merged, 解体时间: time, 结束原因 });
+        archivedFactions.push({ 名称: name, ...merged, ...(是淡出 ? { 状态: '已淡出' as const } : {}), 解体时间: time, 结束原因 });
         archivedFactionNames.add(name);
       }
       continue;
@@ -481,7 +483,7 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
   }
 
   const expired = [...(oldData.已过期日程 ?? [])];
-  let occasions = [...(oldData.日程 ?? [])];
+  let occasions = (oldData.日程 ?? []).map(e => ({ ...e }));
   if (options.运转?.世界日程 !== false) {
     const rawMap = new Map<string, Record<string, any>>();
     for (const raw of parsed.日程 ?? []) if (对象(raw) && 文本(raw.名称) && !rawMap.has(文本(raw.名称))) rawMap.set(文本(raw.名称), raw);
@@ -510,6 +512,7 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
       else notes.push(`日程「${name}」暂无新名额，尚未来临的旧节点保持`);
     }
     const 一次性周期 = /^(?:一次性|单次|一次|仅一次|仅此一次|非周期|不重复|无)?$/;
+    const 阶段性日程名 = /首批|首期|初秋|开学|首轮|首发|试行|筹备/;
     occasions = occasions.filter(item => {
       if (item.时间) item.时间 = 清洗24点(item.时间);
       const date = 解析日期(item.时间);
@@ -522,10 +525,21 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
         return false;
       }
       if (date.天 >= newDate.天) return true;
-      // 周期项不能永远停在同一个旧日期：到点后按周期顺延到下一次发生时间。
-      const 下一 = 下一次日程日期(item.时间, item.周期, newDate.天);
+      // 周期项不能永远停在同一个旧日期：到点后按周期顺延到下一次发生时间；
+      // 含阶段性字样且跨过 ≥3 个周期、或一般周期项跨过 ≥6 个周期且未再提及，自动代谢归档。
+      const 下一 = 算下一次日程(item.时间, item.周期, newDate.天);
       if (下一) {
-        item.时间 = 清洗24点(下一);
+        const 阶段性 = 阶段性日程名.test(item.名称);
+        if ((阶段性 && 下一.跨期数 >= 3) || (下一.跨期数 >= 6 && !rawMap.has(item.名称))) {
+          if (!expired.some(e => e.名称 === item.名称 && e.时间 === item.时间)) expired.push(item);
+          notes.push(
+            阶段性
+              ? `日程「${item.名称}」含阶段性字样且已跨过 ${下一.跨期数} 个周期，自动过期归档不再顺延`
+              : `日程「${item.名称}」单轮跨越 ${下一.跨期数} 个周期且未再提及，自动过期归档`,
+          );
+          return false;
+        }
+        item.时间 = 清洗24点(下一.时间);
         notes.push(`日程「${item.名称}」已过，按周期「${item.周期}」顺延到下一次 ${item.时间}（若名称或概况含旧月份/旧季节词，请同步刷新为通用周期描述）`);
       }
       else {

@@ -102,6 +102,12 @@ function 空记录(): DebugLog {
 const DEBUG_LOG_PREFIX = 'yanhuo_debug_log_v1:';
 const DEBUG_LOG_INDEX = 'yanhuo_debug_log_v1:__index__';
 const DEBUG_LOG_MAX_CHATS = 8;
+const DEBUG_LOG_MAX_FIELD_CHARS = 24000;
+
+function 裁长文(text: string | undefined, 上限 = DEBUG_LOG_MAX_FIELD_CHARS): string {
+  const s = String(text ?? '');
+  return s.length > 上限 ? `${s.slice(0, 上限)}\n…[已截断，原文 ${s.length} 字符]` : s;
+}
 
 function 当前日志聊天键(): string | null {
   try {
@@ -112,17 +118,30 @@ function 当前日志聊天键(): string | null {
   }
 }
 
-/** 落盘 localStorage 前对调试日志瘦身：输入来源里的条目正文已完整存在于 request，落盘时只留元信息与字数，避免双份存储 */
+/** 落盘 localStorage 前对调试日志瘦身：输入来源只留元信息，大文本字段按上限截断避免挤爆配额 */
 export function 瘦身调试日志(entry: DebugLog): DebugLog {
-  if (!Array.isArray(entry.输入来源) || entry.输入来源.length === 0) return entry;
-  const 精简来源 = entry.输入来源.map(item => {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
-    const obj = item as Record<string, unknown>;
-    if (typeof obj.text !== 'string') return item;
-    const { text, ...meta } = obj;
-    return { ...meta, 字数: text.length };
-  });
-  return { ...entry, 输入来源: 精简来源 };
+  const 精简来源 = Array.isArray(entry.输入来源) && entry.输入来源.length > 0
+    ? entry.输入来源.map(item => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+        const obj = item as Record<string, unknown>;
+        if (typeof obj.text !== 'string') return item;
+        const { text, ...meta } = obj;
+        return { ...meta, 字数: text.length };
+      })
+    : entry.输入来源;
+  const 精简尝试 = Array.isArray(entry.尝试)
+    ? entry.尝试.map(item => (typeof item?.原文 === 'string' && item.原文.length > DEBUG_LOG_MAX_FIELD_CHARS
+        ? { ...item, 原文: 裁长文(item.原文) }
+        : item))
+    : entry.尝试;
+  return {
+    ...entry,
+    request: 裁长文(entry.request),
+    response: 裁长文(entry.response),
+    replyPreview: 裁长文(entry.replyPreview),
+    ...(精简来源 !== undefined ? { 输入来源: 精简来源 } : {}),
+    ...(精简尝试 !== undefined ? { 尝试: 精简尝试 } : {}),
+  };
 }
 
 function 写入本地调试日志(entry: DebugLog) {
@@ -131,20 +150,40 @@ function 写入本地调试日志(entry: DebugLog) {
   const key = `${DEBUG_LOG_PREFIX}${chatId}`;
   const 紧凑 = 瘦身调试日志(entry);
   const 存 = (payload: DebugLog) => localStorage.setItem(key, JSON.stringify(payload));
+  const 读索引 = (): string[] => {
+    try {
+      const raw = localStorage.getItem(DEBUG_LOG_INDEX);
+      const list = raw ? JSON.parse(raw) : [];
+      return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
+    } catch { return []; }
+  };
+  let 已存 = false;
   try {
     存(紧凑);
+    已存 = true;
   } catch {
-    // 浏览器配额紧张时自动裁短 request/尝试 再写，避免刷新后丢失摘要、响应与备注
-    try {
-      存({ ...紧凑, request: 紧凑.request.slice(0, 12000), 尝试: (紧凑.尝试 ?? []).slice(-1) });
-    } catch {
-      return;
+    // 配额紧张时先逐条淘汰最早的旧聊天调试日志并重试
+    const 现索引 = 读索引();
+    const 其余 = 现索引.filter(item => item !== chatId);
+    while (其余.length > 0 && !已存) {
+      const evicted = 其余.shift();
+      if (evicted) try { localStorage.removeItem(`${DEBUG_LOG_PREFIX}${evicted}`); } catch { /* ignore */ }
+      try {
+        存(紧凑);
+        已存 = true;
+      } catch { /* 继续淘汰 */ }
+    }
+    if (!已存) {
+      try {
+        存({ ...紧凑, request: 裁长文(紧凑.request, 12000), 尝试: (紧凑.尝试 ?? []).slice(-1) });
+        已存 = true;
+      } catch {
+        return;
+      }
     }
   }
   try {
-    const raw = localStorage.getItem(DEBUG_LOG_INDEX);
-    const list: string[] = raw ? JSON.parse(raw) : [];
-    const next = [...list.filter(item => item !== chatId), chatId];
+    const next = [...读索引().filter(item => item !== chatId && localStorage.getItem(`${DEBUG_LOG_PREFIX}${item}`) !== null), chatId];
     while (next.length > DEBUG_LOG_MAX_CHATS) {
       const evicted = next.shift();
       if (evicted) localStorage.removeItem(`${DEBUG_LOG_PREFIX}${evicted}`);

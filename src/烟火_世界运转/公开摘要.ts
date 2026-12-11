@@ -438,10 +438,12 @@ const 群体泛称式 = /(?:举子|士子|书生|百姓|民众|群众|商客|客
 
 /** 拆分显式「别名」字段（顿号/逗号/分号分隔），不猜测中文地名内部的汉字 */
 function 拆别名词(别名?: string): string[] {
-  return String(别名 ?? '')
-    .split(/[、,，；;\r\n]+/)
-    .map(w => w.trim())
-    .filter(w => w.length >= 2 && !关键词占位词.has(w));
+  return Array.from(new Set(
+    String(别名 ?? '')
+      .split(/[、,，；;·・/／\r\n]+/)
+      .map(w => w.trim())
+      .filter(w => w.length >= 2 && !关键词占位词.has(w)),
+  ));
 }
 
 function 是泛称人物(文: string): boolean {

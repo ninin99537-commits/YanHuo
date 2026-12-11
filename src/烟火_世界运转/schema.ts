@@ -217,9 +217,10 @@ export interface WorldFaction {
   更新于?: string;
 }
 
-/** 已解体/消亡的组织归档(破产/解散/覆灭/兼并): 从活跃组织移出腾出名额, 完整保留历史原因与背景 */
+/** 已解体/消亡或已淡出的组织归档(破产/解散/覆灭/兼并/舞台升维淡出): 从活跃组织移出腾出名额, 完整保留历史原因与背景 */
 export interface WorldArchivedFaction extends WorldFaction {
   名称: string;
+  状态?: '已解体' | '已淡出';
   解体时间?: string;
   结束原因?: string;
 }

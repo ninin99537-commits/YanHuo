@@ -64,21 +64,50 @@ function 指纹(文本: string): string {
   return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
 }
 
-/** 把一组归档放进池: 返回引用清单与本次要新写进池的条目(已有同内容的不重写) */
+/** 提取归档条目的业务身份键（同前缀 + 同 id/原id，无 id 时按 标题/名称 去重） */
+function 归档身份键(前缀: string, 条目: unknown): string | null {
+  if (!条目 || typeof 条目 !== 'object' || Array.isArray(条目)) return null;
+  const obj = 条目 as Record<string, unknown>;
+  const id = typeof obj.id === 'string' && obj.id.trim()
+    ? obj.id.trim()
+    : (typeof obj.原id === 'string' && obj.原id.trim() ? obj.原id.trim() : '');
+  if (id) return `${前缀}:id:${id}`;
+  const 名 = typeof obj.标题 === 'string' && obj.标题.trim()
+    ? obj.标题.trim()
+    : (typeof obj.名称 === 'string' && obj.名称.trim() ? obj.名称.trim() : '');
+  return 名 ? `${前缀}:name:${名}` : null;
+}
+
+/** 把一组归档放进池: 返回引用清单与本次要新写进池的条目(按业务身份去重，新内容覆盖同身份旧项) */
 export function 入池(前缀: string, 条目们: readonly unknown[], 池: 归档池): { 引用: string[]; 新增: 归档池 } {
   const 引用: string[] = [];
   const 新增: 归档池 = {};
+  const 身份到键 = new Map<string, string>();
+  for (const [k, v] of Object.entries(池)) {
+    if (!k.startsWith(前缀)) continue;
+    const 身份 = 归档身份键(前缀, v);
+    if (身份) 身份到键.set(身份, k);
+  }
   for (const 条目 of 条目们) {
     const 串 = 稳定串(条目);
-    const 根 = `${前缀}${指纹(串)}`;
-    let 键 = 根;
-    for (let n = 2; ; n++) {
+    const 身份 = 归档身份键(前缀, 条目);
+    let 键: string;
+    if (身份 && 身份到键.has(身份)) {
+      键 = 身份到键.get(身份)!;
       const 已有 = 键 in 新增 ? 新增[键] : 池[键];
-      if (已有 === undefined || 稳定串(已有) === 串) break;
-      键 = `${根}-${n}`;
+      if (稳定串(已有) !== 串) 新增[键] = klona(条目);
+    } else {
+      const 根 = `${前缀}${指纹(串)}`;
+      键 = 根;
+      for (let n = 2; ; n++) {
+        const 已有 = 键 in 新增 ? 新增[键] : 池[键];
+        if (已有 === undefined || 稳定串(已有) === 串) break;
+        键 = `${根}-${n}`;
+      }
+      if (池[键] === undefined && 新增[键] === undefined) 新增[键] = klona(条目);
+      if (身份) 身份到键.set(身份, 键);
     }
-    if (池[键] === undefined && 新增[键] === undefined) 新增[键] = klona(条目);
-    引用.push(键);
+    if (!引用.includes(键)) 引用.push(键);
   }
   return { 引用, 新增 };
 }
@@ -309,6 +338,7 @@ function 重建已解体组织(列表: unknown[]): WorldArchivedFaction[] {
       const item: WorldArchivedFaction = { 名称: String(raw.名称).trim(), ...faction };
       if (typeof raw.解体时间 === 'string' && raw.解体时间) item.解体时间 = raw.解体时间;
       if (typeof raw.结束原因 === 'string' && raw.结束原因) item.结束原因 = raw.结束原因;
+      if (raw.状态 === '已淡出' || raw.状态 === '已解体') item.状态 = raw.状态;
       return item;
     });
 }

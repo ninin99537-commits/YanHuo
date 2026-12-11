@@ -192,7 +192,7 @@ export async function updateWorld(force = false): Promise<推进结果> {
     const 本轮判定 = settings.运转.到期掷骰 !== false
       ? 掷到期判定(data, typeof crossed === 'object' && crossed ? crossed.最少 : 0)
       : new Map();
-    const 彼方切片 = settings.运转.联动彼方 !== false ? 读取彼方公域切片(host, anchor) : null;
+    const 彼方切片 = settings.运转.联动彼方 !== false ? 读取彼方公域切片(host, anchor, data.世界.主角所在) : null;
     const 彼方人物动向 = 彼方切片 ? 格式化彼方公域切片(彼方切片) : '';
     const workEvents = 选工作事件(data, settings, [input.context, input.reply].join('\n'), new Set(本轮判定.keys())).map(event => event.id || event.标题);
     const messages = buildTickMessages({

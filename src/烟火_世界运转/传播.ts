@@ -58,9 +58,8 @@ export function 判地缘(event: Pick<WorldEvent, '地点'>, data: Pick<WorldDat
   const 事件地区 = 归到地区(地点, 全部地区名);
   if (事件地区 && (事件地区 === 主角所在 || 属于本地({ 地点: 事件地区 }, 主角所在))) return '本地';
   const 目标名 = 事件地区 ?? 地点;
-  // ⚠ 不可按 `/` 拆：层级地区名本身含 `/`（如「河南府/东都洛阳」），按 `/` 拆会把地区名拦腰截断导致永远匹配不上。
   const 拆分邻近 = (值: unknown): string[] =>
-    String(值 ?? '').split(/[、,，；;\r\n]+/).map(s => s.trim()).filter(Boolean);
+    String(值 ?? '').split(/[、,，；;·・/／\r\n]+/).map(s => s.trim()).filter(Boolean);
   // 同城各子片区（如「长安城/东市…」「长安城/西市…」「长安城/皇城…」）在对外邻接上视作同一主城，
   // 避免主角同城换片区时，原本邻近的外州突然跳成「远方」。
   const 同城片区 = 全部地区名.filter(名 => 名 === 主角所在 || 属于本地({ 地点: 名 }, 主角所在));

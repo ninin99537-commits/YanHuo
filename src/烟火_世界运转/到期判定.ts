@@ -66,6 +66,7 @@ export function 掷到期判定(data: Pick<WorldData, '事件' | '世界'>, 至�
       const 到期时分 = 提取时分分钟(到期);
       if (到期时分 != null && 基准时分 < 到期时分) continue;
     }
+    if (跨日 >= 30) { 结果.set(事件键(event), { 到期, 结果: '推进' }); continue; }
     if (event.判定 && event.判定.到期 === 到期) { 结果.set(事件键(event), event.判定); continue; }
     结果.set(事件键(event), { 到期, 结果: 按权重取(event.规模 === '重大' ? 判定权重.重大 : 判定权重.常规, 随机()) });
   }

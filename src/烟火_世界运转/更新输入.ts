@@ -105,10 +105,16 @@ const 回溯块 = /<recall(?:\s[^>]*)?>([\s\S]*?)<\/recall>/gi;
 // 说明段**只从固定的协议开头**("以上是用户的本轮输入")起算: 以前前面挂着 `[^\n]*`,
 // 用户在协议同一行前面写的行动("他把信收好。以上是用户的本轮输入…")会被一起吞掉。
 const 说明段 = /以上是用户的本轮输入[\s\S]*?(?=<recall(?:\s[^>]*)?>)/gi;
+const 本轮输入块 = /(?:以下是用户的本轮输入[：:]?\s*)?<本轮用户输入>([\s\S]*?)<\/本轮用户输入>/i;
+const 记忆说明段 = /(?:以下输入的代码为既定事实记忆[\s\S]*?|\[时间约束词\][\s\S]*?)(?=<recall(?:\s[^>]*)?>|$)/gi;
 
 /** 文本是否带有记忆回溯协议特征（避免把普通预设/正文里偶发的 <recall> 当成记忆插件协议） */
 function 像回忆协议(文本: string): boolean {
-  return /AM\d+\s*\|/.test(文本) || 文本.includes('以上是用户的本轮输入') || 文本.includes('<记忆回溯>');
+  return /AM\d+\s*\|/.test(文本)
+    || 文本.includes('以上是用户的本轮输入')
+    || 文本.includes('以下是用户的本轮输入')
+    || 文本.includes('以下输入的代码为既定事实记忆')
+    || 文本.includes('<记忆回溯>');
 }
 
 function 取文本(value: unknown): string {
@@ -144,19 +150,28 @@ function 有无闭合(文本: string): boolean {
  * 告警里也写清了要拒绝。取编码用的"块外截取"(见 提取回忆证据)只是协议解析, 不替代这里。
  */
 function 剥离回忆协议块(文本: string): string {
-  回溯开标签.lastIndex = 0;
-  if (!回溯开标签.test(文本))
-    return 文本;
-  回溯开标签.lastIndex = 0;
-  if (!像回忆协议(文本))
-    return 文本;
   if (有无闭合(文本))
     return 文本;
-  return 文本
-    .replace(说明段, '')
-    .replace(回溯块, '')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  const 含本轮块 = 本轮输入块.test(文本);
+  const 含协议说明 = 文本.includes('以下输入的代码为既定事实记忆') || 文本.includes('[时间约束词]');
+  回溯开标签.lastIndex = 0;
+  const 含回溯 = 回溯开标签.test(文本);
+  回溯开标签.lastIndex = 0;
+  if (!含回溯 && !含本轮块 && !含协议说明)
+    return 文本;
+  if (含回溯 && !像回忆协议(文本) && !含本轮块 && !含协议说明)
+    return 文本;
+  let 结果 = 文本;
+  if (含回溯 && 像回忆协议(结果)) {
+    结果 = 结果.replace(说明段, '').replace(回溯块, '');
+  }
+  if (含本轮块) {
+    const 命中 = 结果.match(本轮输入块);
+    if (命中) 结果 = 命中[1];
+  } else if (含协议说明) {
+    结果 = 结果.replace(记忆说明段, '');
+  }
+  return 结果.replace(/\n{3,}/g, '\n\n').trim();
 }
 
 /**

@@ -1,23 +1,3 @@
-// ===========================================================================
-// 烟火 · 面板样式(悬浮球界面.vue 用 <style lang="scss" src> 引入; 不加 scoped: 世界编辑表单.vue 也用这套 .yh-*)
-//
-// 「长夜灯火 / 霁月素笺」:
-//   - 夜色: 深曜石炭 + 赤焰炉火(主色) + 朱砂印(重大事件/错误/危险) + 松石青(在线点缀)
-//   - 昼间: 清润素笺 + 赤陶炉火 + 朱印 + 竹青
-//   - 排版: 衬线标题(--yh-serif) + 无衬线正文(--yh-sans) + 等宽时码(--yh-mono)
-//
-// 两层来源, 各管各的:
-//   1. 颜色 / 字体族 / 球径 / 层序 → 主题.ts(取根变量 → .yh-root 的内联样式), 这里一律只写 var(...);
-//      ⚠ 本文件不许声明任何自定义属性(tests/yanhuo-theme.test.ts 会拦);
-//   2. 字号 / 字重 / 行高 / 圆角 / 时长 → 下面的 SCSS 变量。它们不随主题变, 不必过 JS。
-//      新写样式**只许**用这些变量, 不要再手写散值。
-//
-// ⚠ 不写按宽度的媒体查询: iframe 的视口就是"球 ∪ 面板"那块矩形(面板约 400px 宽),
-//   max-width 之类在桌面上也会命中。窄屏由面板机制把面板铺满视口, 这里只管单栏排版;
-//   触屏差异用 (hover: none)。
-// ===========================================================================
-
-// ---- 字号: 两档小字 + 正文 + 两档标题 + 两档大时间 ----
 $fs-2xs: 11px;
 $fs-xs: 12px;
 $fs-sm: 13px;
@@ -25,2188 +5,545 @@ $fs-md: 15px;
 $fs-lg: 16px;
 $fs-display-sm: 24px;
 $fs-display: 34px;
-
-// ---- 字重: 只有四档 ----
 $fw-regular: 400;
 $fw-medium: 500;
 $fw-semibold: 600;
 $fw-bold: 700;
-
-// ---- 行高 ----
 $lh-display: 1.08;
 $lh-tight: 1.25;
 $lh-snug: 1.4;
 $lh-normal: 1.5;
 $lh-base: 1.6;
-
-// ---- 圆角 ----
 $r-xs: 5px;
 $r-sm: 8px;
 $r-md: 11px;
 $r-lg: 16px;
 $r-pill: 999px;
-
-// ---- 时长与缓动 ----
 $dur: 0.16s;
 $ease: cubic-bezier(0.22, 1, 0.36, 1);
 
-// ---------------------------------------------------------------------------
-// mixin
-// ---------------------------------------------------------------------------
-
-@mixin num {
-  font-variant-numeric: tabular-nums;
-}
-
-@mixin faint($size: $fs-xs) {
-  font-size: $size;
-  color: var(--yh-ink-faint);
-}
-
-@mixin ease($props...) {
-  transition-property: $props;
-  transition-duration: $dur;
-  transition-timing-function: $ease;
-}
-
-@mixin divided {
-  border-top: 1px solid var(--yh-line);
-  &:first-child {
-    border-top: 0;
-  }
-}
-
-@mixin surface($line: var(--yh-line)) {
-  background: var(--yh-raise);
-  border: 1px solid $line;
-  border-radius: $r-md;
-}
-
-@mixin code-surface {
-  max-height: 220px;
-  overflow-y: auto;
-  background: var(--yh-bg);
-  border: 1px solid var(--yh-line);
-  border-radius: $r-sm;
-  font-family: var(--yh-mono);
-  font-size: $fs-2xs;
-  line-height: $lh-normal;
-  color: var(--yh-ink-dim);
-  word-break: break-all;
-}
-
-@mixin ghost-icon($size, $radius, $color: var(--yh-ink-dim)) {
-  display: inline-grid;
-  place-items: center;
-  width: $size;
-  height: $size;
-  padding: 0;
-  line-height: 0;
-  border: 0;
-  border-radius: $radius;
-  background: transparent;
-  color: $color;
-  cursor: pointer;
-  @include ease(background, color);
-  &:hover {
-    background: var(--yh-hover);
-    color: var(--yh-ink);
-  }
-}
-
-@mixin kv-grid {
-  display: grid;
-  grid-template-columns: 64px minmax(0, 1fr);
-  dt {
-    font-size: $fs-xs;
-    color: var(--yh-ink-faint);
-    padding-top: 1px;
-  }
-  dd {
-    margin: 0;
-    min-width: 0;
-    color: var(--yh-ink);
-  }
+@mixin faint($size: $fs-xs) { font-size: $size; color: var(--yh-ink-faint); }
+@mixin ease($props...) { transition: $dur $ease; transition-property: $props; }
+@mixin surface($line: var(--yh-line)) { background: var(--yh-raise); border: 1px solid $line; border-radius: $r-md; }
+@mixin ghost-icon($size, $r, $c: var(--yh-ink-dim)) {
+  display: inline-grid; place-items: center; width: $size; height: $size; padding: 0; line-height: 0;
+  border: 0; border-radius: $r; background: transparent; color: $c; cursor: pointer; @include ease(background, color);
+  &:hover { background: var(--yh-hover); color: var(--yh-ink); }
 }
 
 .yh-root {
-  position: fixed;
-  inset: 0;
-  font-family: var(--yh-sans);
-  font-size: $fs-sm;
-  font-weight: $fw-regular;
-  line-height: $lh-base;
-  color: var(--yh-ink);
-  pointer-events: none;
-  z-index: var(--yh-z-root);
-  -webkit-font-smoothing: antialiased;
-  color-scheme: dark;
-  &[data-theme='light'] {
-    color-scheme: light;
+  position: fixed; inset: 0; font-family: var(--yh-sans); font-size: $fs-sm; font-weight: $fw-regular;
+  line-height: $lh-base; color: var(--yh-ink); pointer-events: none; z-index: var(--yh-z-root);
+  -webkit-font-smoothing: antialiased; color-scheme: dark;
+  &[data-theme='light'] { color-scheme: light; }
+  *, *::before, *::after { box-sizing: border-box; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  strong, b { font-weight: $fw-semibold; }
+
+  .yh-panel, .yh-page, .yh-feed, .yh-feed-trail, .yh-inline-edit, .yh-detail-rows, .yh-world-list,
+  .yh-metric-card, .yh-metric-head, .yh-world-edit, .yh-log-left, .yh-log-right, .yh-log-record,
+  .yh-log-section, .yh-log-attempt, .yh-console, .yh-set-stack, .yh-set-col, .yh-field,
+  .yh-test-result, .yh-toggles, .yh-empty, .yh-tpl-box { display: flex; flex-direction: column; }
+
+  .yh-world-grid, .yh-rows, .yh-feed, .yh-feed-trail, .yh-world-list { list-style: none; padding: 0; }
+  .yh-rows, .yh-feed, .yh-detail-rows, .yh-sec-title, .yh-col-title, .yh-now-mood, .yh-now-empty,
+  .yh-mini-empty, .yh-metric-note, .yh-log-meta, .yh-log-summary, .yh-pre, .yh-console-line, .yh-about { margin: 0; }
+
+  .yh-mood-quote, .yh-now-empty, .yh-kv, .yh-rows, .yh-feed-item, .yh-detail, .yh-world-card, .yh-log-record { @include surface; }
+  .yh-edit-grid, .yh-world-edit { @include surface(var(--yh-accent-line)); }
+
+  .yh-rows li, .yh-detail-row, .yh-world-sec {
+    border-top: 1px solid var(--yh-line);
+    &:first-child { border-top: 0; }
   }
 
-  *,
-  *::before,
-  *::after {
-    box-sizing: border-box;
+  .yh-time-value, .yh-time-sub, .yh-jump-n, .yh-sec-title span, .yh-now-pace, .yh-rows-k,
+  .yh-feed-meta-top, .yh-trail-time, .yh-world-sec > summary em, .yh-metric-value { font-variant-numeric: tabular-nums; }
+
+  .yh-kv, .yh-detail-row {
+    display: grid; grid-template-columns: 64px minmax(0, 1fr);
+    dt { font-size: $fs-xs; color: var(--yh-ink-faint); padding-top: 1px; }
+    dd { margin: 0; min-width: 0; color: var(--yh-ink); }
   }
 
-  button,
-  input,
-  select,
-  textarea {
-    font: inherit;
-    color: inherit;
+  .yh-pre, .yh-console {
+    max-height: 220px; overflow-y: auto; background: var(--yh-bg); border: 1px solid var(--yh-line);
+    border-radius: $r-sm; font-family: var(--yh-mono); font-size: $fs-2xs; line-height: $lh-normal;
+    color: var(--yh-ink-dim); word-break: break-all;
   }
 
-  strong,
-  b {
-    font-weight: $fw-semibold;
-  }
-
-  // ---- 悬浮球 ----
   .yh-orb {
-    width: var(--yh-orb-size);
-    height: var(--yh-orb-size);
-    pointer-events: auto;
-    position: absolute;
-    display: grid;
-    place-items: center;
-    padding: 0;
-    border-radius: 50%;
-    border: 1px solid var(--yh-line-strong);
-    background: var(--yh-orb-bg);
-    box-shadow: var(--yh-orb-shadow);
-    color: var(--yh-accent);
-    cursor: grab;
-    appearance: none;
-    outline: none;
-    -webkit-tap-highlight-color: transparent;
-    // 触屏拖动: 禁止浏览器把 pointermove 当滚动/长按手势吞掉, 拖球才跟手
-    touch-action: none;
-    z-index: var(--yh-z-orb);
+    width: var(--yh-orb-size); height: var(--yh-orb-size); pointer-events: auto; position: absolute;
+    display: grid; place-items: center; padding: 0; border-radius: 50%;
+    border: 1px solid var(--yh-line-strong); background: var(--yh-orb-bg); box-shadow: var(--yh-orb-shadow);
+    color: var(--yh-accent); cursor: grab; appearance: none; outline: none;
+    -webkit-tap-highlight-color: transparent; touch-action: none; z-index: var(--yh-z-orb);
     @include ease(border-color, box-shadow);
-
-    // logo: 原始 20px, 居中只靠上面的 place-items: center —— 不许位移、不许缩小
-    // (需求方 #894 / #895; 判据 tests/yanhuo-panel-v297.test.ts)
-    .yh-orb-mark {
-      width: 20px;
-      height: 20px;
-      // 火焰摆动动画的原点, 不是位置偏移
-      transform-origin: 50% 80%;
-      filter: drop-shadow(0 0 6px var(--yh-accent-soft));
-    }
-    // 推进中的转圈弧: 画在边线以内(面板关着时 iframe 只有一个球那么大, 圆外会被裁掉)
-    &::after {
-      content: '';
-      position: absolute;
-      inset: 1px;
-      border-radius: 50%;
-      border: 2px solid transparent;
-      pointer-events: none;
-    }
-    &:hover {
-      border-color: var(--yh-accent-line);
-    }
-    &.is-dragging {
-      cursor: grabbing;
-    }
-    &.is-open {
-      border-color: var(--yh-accent);
-    }
-    &.is-updating::after {
-      border-top-color: var(--yh-accent);
-      border-right-color: var(--yh-accent-line);
-    }
+    .yh-orb-mark { width: 20px; height: 20px; transform-origin: 50% 80%; filter: drop-shadow(0 0 6px var(--yh-accent-soft)); }
+    &::after { content: ''; position: absolute; inset: 1px; border-radius: 50%; border: 2px solid transparent; pointer-events: none; }
+    &:hover { border-color: var(--yh-accent-line); }
+    &.is-dragging { cursor: grabbing; }
+    &.is-open { border-color: var(--yh-accent); }
+    &.is-updating::after { border-top-color: var(--yh-accent); border-right-color: var(--yh-accent-line); }
     &[data-state='err'] {
-      border-width: 2px;
-      border-color: var(--yh-seal);
-      color: var(--yh-seal);
+      border-width: 2px; border-color: var(--yh-seal); color: var(--yh-seal);
       box-shadow: inset 0 0 0 1px var(--yh-seal-line), inset 0 0 10px var(--yh-seal-soft);
-      .yh-orb-mark {
-        filter: drop-shadow(0 0 6px var(--yh-seal-soft));
-      }
-      &::after {
-        border-color: var(--yh-seal-line);
-      }
+      .yh-orb-mark { filter: drop-shadow(0 0 6px var(--yh-seal-soft)); }
+      &::after { border-color: var(--yh-seal-line); }
     }
-    &[data-state='warn'] {
-      border-width: 2px;
-      border-color: var(--yh-accent);
-      box-shadow: inset 0 0 8px var(--yh-accent-soft);
-    }
-    &[data-state='ok'] {
-      border-color: var(--yh-jade);
-      color: var(--yh-jade);
-      box-shadow: inset 0 0 10px var(--yh-jade-soft);
-      &::after {
-        border-color: var(--yh-jade);
-      }
-    }
-    &[data-state='off'] {
-      border-style: dashed;
-      color: var(--yh-ink-faint);
-      .yh-orb-mark {
-        filter: none;
-      }
-    }
+    &[data-state='warn'] { border-width: 2px; border-color: var(--yh-accent); box-shadow: inset 0 0 8px var(--yh-accent-soft); }
+    &[data-state='ok'] { border-color: var(--yh-jade); color: var(--yh-jade); box-shadow: inset 0 0 10px var(--yh-jade-soft); &::after { border-color: var(--yh-jade); } }
+    &[data-state='off'] { border-style: dashed; color: var(--yh-ink-faint); .yh-orb-mark { filter: none; } }
   }
-  .yh-flame {
-    fill: currentColor;
-  }
-  // 进行中角标: 6px 圆点, 只表达"有/没有"(件数在 title / aria-label 与面板导航里)。
-  // 必须整个落在圆内(面板关着时圆外被裁): 外角距圆心 √(14² + 14²) = 19.8 ≤ 半径 20;
-  // 改成 5px 就出圆了(21.2)。这个 6 是算出来的。
-  .yh-orb-count {
-    position: absolute;
-    top: 6px;
-    right: 6px;
-    width: 6px;
-    height: 6px;
-    padding: 0;
-    border-radius: 50%;
-    background: var(--yh-accent);
-    box-shadow: 0 0 0 2px var(--yh-panel);
-    pointer-events: none;
-  }
-  // 报错/警告角标: 与 .yh-orb-count 复用同一安全圆内坐标(外角距圆心 19.8 ≤ 20)
-  .yh-orb-alert {
-    position: absolute;
-    top: 6px;
-    right: 6px;
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--yh-seal);
-    box-shadow: 0 0 0 2px var(--yh-panel);
-    pointer-events: none;
-  }
-  .yh-orb[data-state='warn'] .yh-orb-alert {
-    background: var(--yh-accent);
-  }
-  // 面板顶部紧凑报错/警告条（手机端无 hover，打开面板即可见并支持一键消除）
-  .yh-alert-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 8px 14px;
-    font-size: $fs-xs;
-    line-height: $lh-snug;
-    border-bottom: 1px solid var(--yh-line);
-    &.is-error {
-      background: var(--yh-seal-soft);
-      border-bottom-color: var(--yh-seal-line);
-      color: var(--yh-ink);
-    }
-    &.is-warning {
-      background: var(--yh-accent-soft);
-      border-bottom-color: var(--yh-accent-line);
-      color: var(--yh-ink);
-    }
-  }
-  .yh-alert-bar-text {
-    min-width: 0;
-    flex: 1;
-    word-break: break-word;
-  }
-  .yh-alert-bar-ops {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    flex: none;
-  }
+  .yh-flame { fill: currentColor; }
+  .yh-orb-count { position: absolute; top: 6px; right: 6px; width: 6px; height: 6px; padding: 0; border-radius: 50%; background: var(--yh-accent); box-shadow: 0 0 0 2px var(--yh-panel); pointer-events: none; }
+  .yh-orb-alert { position: absolute; top: 6px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--yh-seal); box-shadow: 0 0 0 2px var(--yh-panel); pointer-events: none; }
+  .yh-orb[data-state='warn'] .yh-orb-alert { background: var(--yh-accent); }
 
-  // ---- 面板 ----
+  .yh-alert-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 8px 14px; font-size: $fs-xs; line-height: $lh-snug; border-bottom: 1px solid var(--yh-line);
+    &.is-error { background: var(--yh-seal-soft); border-bottom-color: var(--yh-seal-line); color: var(--yh-ink); }
+    &.is-warning { background: var(--yh-accent-soft); border-bottom-color: var(--yh-accent-line); color: var(--yh-ink); }
+  }
+  .yh-alert-bar-text { min-width: 0; flex: 1; word-break: break-word; }
+  .yh-alert-bar-ops { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+
   .yh-panel {
-    z-index: var(--yh-z-panel);
-    pointer-events: auto;
-    position: absolute;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    background: var(--yh-panel);
-    border: 1px solid var(--yh-line-strong);
-    border-radius: $r-lg;
-    // 阴影由酒馆页面上的阴影层绘制(iframe 内绘制会被 clip-path 裁出硬边), 见 共用/面板机制 syncPanelShadow
-    box-shadow: none;
-    &.is-dragging {
-      user-select: none;
-    }
+    z-index: var(--yh-z-panel); pointer-events: auto; position: absolute; overflow: hidden;
+    background: var(--yh-panel); border: 1px solid var(--yh-line-strong); border-radius: $r-lg; box-shadow: none;
+    &.is-dragging { user-select: none; }
   }
   .yh-header {
-    flex: none;
-    background: linear-gradient(180deg, var(--yh-panel-top) 0%, var(--yh-panel) 100%);
-    box-shadow: inset 0 1px 0 var(--yh-inner-glow);
-    cursor: grab;
-    user-select: none;
-    // 触屏拖动面板: 禁止浏览器手势接管 pointermove(同悬浮球)
-    touch-action: none;
-    &:active {
-      cursor: grabbing;
-    }
+    flex: none; background: linear-gradient(180deg, var(--yh-panel-top) 0%, var(--yh-panel) 100%);
+    box-shadow: inset 0 1px 0 var(--yh-inner-glow); cursor: grab; user-select: none; touch-action: none;
+    &:active { cursor: grabbing; }
   }
-  .yh-bar {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    padding: 11px 10px 0 16px;
-  }
-  .yh-brand {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    margin-right: 4px;
-  }
-  .yh-brand-mark {
-    flex: none;
-    width: 15px;
-    height: 15px;
-    color: var(--yh-accent);
-  }
-  .yh-brand-name {
-    flex: none;
-    font-family: var(--yh-serif);
-    font-size: $fs-md;
-    font-weight: $fw-bold;
-    letter-spacing: 0.14em;
-    line-height: 1;
-  }
-  .yh-spacer {
-    flex: 1;
-  }
+  .yh-bar { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 11px 10px 0 16px; }
+  .yh-brand { flex: none; display: inline-flex; align-items: center; gap: 5px; margin-right: 4px; }
+  .yh-brand-mark { flex: none; width: 15px; height: 15px; color: var(--yh-accent); }
+  .yh-brand-name { flex: none; font-family: var(--yh-serif); font-size: $fs-md; font-weight: $fw-bold; letter-spacing: 0.14em; line-height: 1; }
+  .yh-spacer { flex: 1; }
   .yh-status {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    min-width: 0;
-    padding: 2px 8px;
-    border-radius: $r-pill;
-    background: var(--yh-raise);
-    border: 1px solid var(--yh-line);
-    font-size: $fs-2xs;
-    color: var(--yh-ink-dim);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    .yh-status-dot {
-      flex: none;
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: var(--yh-ink-faint);
-    }
-    &.is-on {
-      color: var(--yh-jade);
-      background: var(--yh-jade-soft);
-      border-color: transparent;
-      .yh-status-dot {
-        background: var(--yh-jade);
-      }
-    }
-    &.is-running {
-      color: var(--yh-accent);
-      background: var(--yh-accent-soft);
-      border-color: var(--yh-accent-line);
-      .yh-status-dot {
-        background: var(--yh-accent);
-      }
-    }
+    display: inline-flex; align-items: center; gap: 5px; min-width: 0; padding: 2px 8px;
+    border-radius: $r-pill; background: var(--yh-raise); border: 1px solid var(--yh-line);
+    font-size: $fs-2xs; color: var(--yh-ink-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    .yh-status-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--yh-ink-faint); }
+    &.is-on { color: var(--yh-jade); background: var(--yh-jade-soft); border-color: transparent; .yh-status-dot { background: var(--yh-jade); } }
+    &.is-running { color: var(--yh-accent); background: var(--yh-accent-soft); border-color: var(--yh-accent-line); .yh-status-dot { background: var(--yh-accent); } }
   }
-  .yh-icon-btn {
-    flex: none;
-    @include ghost-icon(28px, $r-sm);
-    svg {
-      display: block;
-    }
-    &.is-on {
-      background: var(--yh-accent-soft);
-      color: var(--yh-accent);
-    }
-  }
+  .yh-icon-btn { flex: none; @include ghost-icon(28px, $r-sm); svg { display: block; } &.is-on { background: var(--yh-accent-soft); color: var(--yh-accent); } }
 
-  // 抬头: 时间是整块面板最大的字(衬线 + tabular-nums)
-  .yh-hero {
-    padding: 10px 16px 0;
-  }
+  .yh-hero { padding: 10px 16px 0; }
   .yh-time-value {
-    display: block;
-    font-family: var(--yh-serif);
-    font-size: $fs-display;
-    font-weight: $fw-bold;
-    line-height: $lh-display;
-    letter-spacing: -0.01em;
-    @include num;
-    overflow-wrap: anywhere;
-    &.is-long {
-      font-size: $fs-display-sm;
-      line-height: $lh-tight;
-      letter-spacing: 0.02em;
-    }
+    display: block; font-family: var(--yh-serif); font-size: $fs-display; font-weight: $fw-bold;
+    line-height: $lh-display; letter-spacing: -0.01em; overflow-wrap: anywhere;
+    &.is-long { font-size: $fs-display-sm; line-height: $lh-tight; letter-spacing: 0.02em; }
   }
-  .yh-time-sub {
-    display: block;
-    margin-top: 3px;
-    font-size: $fs-xs;
-    color: var(--yh-ink-dim);
-    @include num;
-  }
+  .yh-time-sub { display: block; margin-top: 3px; font-size: $fs-xs; color: var(--yh-ink-dim); }
   .yh-where {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    margin: 9px 0 0;
-    padding: 3px 10px 3px 8px;
-    border-radius: $r-pill;
-    background: var(--yh-accent-soft);
-    border: 1px solid var(--yh-accent-line);
-    font-size: $fs-xs;
-    font-weight: $fw-medium;
-    color: var(--yh-ink);
-    svg {
-      flex: none;
-      color: var(--yh-accent);
-    }
+    display: inline-flex; align-items: center; gap: 5px; margin: 9px 0 0; padding: 3px 10px 3px 8px;
+    border-radius: $r-pill; background: var(--yh-accent-soft); border: 1px solid var(--yh-accent-line);
+    font-size: $fs-xs; font-weight: $fw-medium; color: var(--yh-ink);
+    svg { flex: none; color: var(--yh-accent); }
   }
-  // 推进进度: 时间下面一根细流光线, 推进中才有颜色
   .yh-progress {
-    position: relative;
-    height: 2px;
-    margin-top: 12px;
-    overflow: hidden;
-    i {
-      position: absolute;
-      top: 0;
-      bottom: 0;
-      left: -40%;
-      width: 40%;
-      background: linear-gradient(90deg, transparent, var(--yh-accent), var(--yh-accent-bright), transparent);
-      opacity: 0;
-    }
+    position: relative; height: 2px; margin-top: 12px; overflow: hidden;
+    i { position: absolute; top: 0; bottom: 0; left: -40%; width: 40%; background: linear-gradient(90deg, transparent, var(--yh-accent), var(--yh-accent-bright), transparent); opacity: 0; }
   }
-  .yh-panel.is-updating .yh-progress {
-    background: var(--yh-line);
-    i {
-      opacity: 1;
-    }
-  }
+  .yh-panel.is-updating .yh-progress { background: var(--yh-line); i { opacity: 1; } }
 
-  // 顶上那排: 简报里跳段 / 子页里返回
   .yh-jump {
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    padding: 7px 12px;
-    border-bottom: 1px solid var(--yh-line);
-    background: var(--yh-panel);
-    overflow-x: auto;
-    scrollbar-width: none;
-    &::-webkit-scrollbar {
-      display: none;
-    }
+    flex: none; display: flex; align-items: center; gap: 4px; padding: 7px 12px;
+    border-bottom: 1px solid var(--yh-line); background: var(--yh-panel); overflow-x: auto; scrollbar-width: none;
+    &::-webkit-scrollbar { display: none; }
   }
-  .yh-jump-item,
-  .yh-jump-back {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 4px 10px;
-    border: 0;
-    border-radius: $r-pill;
-    background: transparent;
-    color: var(--yh-ink-dim);
-    font-size: $fs-xs;
-    font-weight: $fw-medium;
-    cursor: pointer;
-    @include ease(background, color, box-shadow);
-    &:hover {
-      background: var(--yh-hover);
-      color: var(--yh-ink);
-    }
+  .yh-jump-item, .yh-jump-back {
+    flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border: 0;
+    border-radius: $r-pill; background: transparent; color: var(--yh-ink-dim); font-size: $fs-xs;
+    font-weight: $fw-medium; cursor: pointer; @include ease(background, color, box-shadow);
+    &:hover { background: var(--yh-hover); color: var(--yh-ink); }
   }
-  .yh-jump-item.is-active {
-    background: var(--yh-raise);
-    color: var(--yh-ink);
-    box-shadow: inset 0 0 0 1px var(--yh-line-strong);
-  }
-  .yh-jump-back {
-    padding-left: 6px;
-    color: var(--yh-ink);
-    font-weight: $fw-semibold;
-  }
-  .yh-jump-n {
-    font-family: var(--yh-mono);
-    font-size: $fs-2xs;
-    color: var(--yh-accent);
-    @include num;
-  }
+  .yh-jump-item.is-active { background: var(--yh-raise); color: var(--yh-ink); box-shadow: inset 0 0 0 1px var(--yh-line-strong); }
+  .yh-jump-back { padding-left: 6px; color: var(--yh-ink); font-weight: $fw-semibold; }
+  .yh-jump-n { font-family: var(--yh-mono); font-size: $fs-2xs; color: var(--yh-accent); }
 
-  // ---- 滚动区与分段 ----
-  .yh-body {
-    // position: relative 让各段的 offsetTop 以滚动区为基准(跳段用)
-    position: relative;
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-  .yh-page {
-    display: flex;
-    flex-direction: column;
-    padding: 6px 16px 26px;
-  }
-  .yh-sec {
-    padding: 14px 0 4px;
-    & + .yh-sec {
-      margin-top: 12px;
-      border-top: 1px solid var(--yh-line);
-    }
-  }
-  // 段标题与子页里的栏标题: 同一种小标题
-  .yh-sec-title,
-  .yh-col-title {
-    margin: 0;
-    font-weight: $fw-semibold;
-    letter-spacing: 0.06em;
-    @include faint;
-  }
+  .yh-body { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .yh-page { padding: 6px 16px 26px; }
+  .yh-sec { padding: 14px 0 4px; & + .yh-sec { margin-top: 12px; border-top: 1px solid var(--yh-line); } }
+  .yh-sec-title, .yh-col-title { font-weight: $fw-semibold; letter-spacing: 0.06em; @include faint; }
   .yh-sec-title {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    margin-bottom: 10px;
-    span {
-      font-family: var(--yh-mono);
-      font-size: $fs-2xs;
-      font-weight: $fw-regular;
-      @include num;
-    }
+    display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px;
+    span { font-family: var(--yh-mono); font-size: $fs-2xs; font-weight: $fw-regular; }
   }
 
-  // ---- 此刻 ----
-  .yh-mood-quote {
-    padding: 11px 13px 11px 14px;
-    @include surface;
-    border-left: 3px solid var(--yh-accent);
-  }
-  .yh-now-mood {
-    margin: 0;
-    font-family: var(--yh-serif);
-    font-size: $fs-lg;
-    font-weight: $fw-semibold;
-    line-height: $lh-normal;
-    color: var(--yh-ink);
-  }
-  .yh-now-trend {
-    margin: 6px 0 0;
-    color: var(--yh-ink-dim);
-  }
-  .yh-now-pace {
-    margin: 8px 0 0;
-    font-family: var(--yh-mono);
-    @include faint($fs-2xs);
-    @include num;
-  }
-  .yh-now-empty {
-    margin: 0;
-    padding: 11px 13px;
-    @include surface;
-    color: var(--yh-ink-dim);
-  }
+  .yh-mood-quote { padding: 11px 13px 11px 14px; border-left: 3px solid var(--yh-accent); }
+  .yh-now-mood { font-family: var(--yh-serif); font-size: $fs-lg; font-weight: $fw-semibold; line-height: $lh-normal; color: var(--yh-ink); }
+  .yh-now-trend { margin: 6px 0 0; color: var(--yh-ink-dim); }
+  .yh-now-pace { margin: 8px 0 0; font-family: var(--yh-mono); @include faint($fs-2xs); }
+  .yh-now-empty { padding: 11px 13px; color: var(--yh-ink-dim); }
   .yh-now-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 7px;
-    margin-top: 12px;
-    .yh-btn-primary {
-      flex: 1 1 104px;
-    }
-    .yh-btn-danger {
-      margin-left: auto;
-    }
+    display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px;
+    .yh-btn-primary { flex: 1 1 104px; }
+    .yh-btn-danger { margin-left: auto; }
   }
   .yh-chat-speed {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-top: 10px;
-    padding: 3px 10px;
-    border-radius: $r-sm;
-    background: var(--yh-bg);
-    border: 1px solid var(--yh-line);
-    // 用复合选择器盖过后面 .yh-input / .yh-select 的边框与底色, 避免双层套框
-    .yh-chat-speed-select {
-      flex: 1;
-      height: 28px;
-      padding: 2px 24px 2px 4px;
-      border: 0;
-      background-color: transparent;
-      font-size: $fs-xs;
-      &:focus {
-        box-shadow: none;
-      }
-    }
+    display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 3px 10px;
+    border-radius: $r-sm; background: var(--yh-bg); border: 1px solid var(--yh-line);
+    .yh-chat-speed-select { flex: 1; height: 28px; padding: 2px 24px 2px 4px; border: 0; background-color: transparent; font-size: $fs-xs; &:focus { box-shadow: none; } }
   }
-  .yh-chat-speed-label {
-    flex: none;
-    font-size: $fs-xs;
-    color: var(--yh-ink-faint);
-    white-space: nowrap;
-  }
-  .yh-chat-speed-hint {
-    margin: 5px 0 0;
-    @include faint($fs-2xs);
-  }
-  .yh-now-meta {
-    margin: 10px 0 0;
-    @include faint($fs-2xs);
-  }
-  .yh-edit-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 9px 10px;
-    margin-top: 12px;
-    padding: 12px;
-    @include surface(var(--yh-accent-line));
-    .yh-field-wide {
-      grid-column: 1 / -1;
-    }
-  }
-  .yh-kv {
-    @include kv-grid;
-    gap: 7px 10px;
-    margin: 0;
-    padding: 11px 13px;
-    @include surface;
-  }
-  .yh-rows {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    @include surface;
-    overflow: hidden;
-    li {
-      display: flex;
-      align-items: baseline;
-      gap: 10px;
-      padding: 8px 12px;
-      @include divided;
-    }
-  }
-  .yh-rows-k {
-    flex: none;
-    min-width: 58px;
-    font-family: var(--yh-mono);
-    font-size: $fs-2xs;
-    color: var(--yh-accent);
-    @include num;
-  }
-  .yh-rows-v {
-    min-width: 0;
-    color: var(--yh-ink-dim);
-    strong {
-      margin-right: 6px;
-      color: var(--yh-ink);
-    }
-    .yh-arrow {
-      color: var(--yh-accent);
-    }
-  }
+  .yh-chat-speed-label { flex: none; @include faint; white-space: nowrap; }
+  .yh-chat-speed-hint { margin: 5px 0 0; @include faint($fs-2xs); }
+  .yh-now-meta, .yh-detail-hint { margin: 10px 0 0; @include faint($fs-2xs); }
+  .yh-edit-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 9px 10px; margin-top: 12px; padding: 12px; .yh-field-wide { grid-column: 1 / -1; } }
+  .yh-kv { gap: 7px 10px; padding: 11px 13px; }
+  .yh-rows { overflow: hidden; li { display: flex; align-items: baseline; gap: 10px; padding: 8px 12px; } }
+  .yh-rows-k { flex: none; min-width: 58px; font-family: var(--yh-mono); font-size: $fs-2xs; color: var(--yh-accent); }
+  .yh-rows-v { min-width: 0; color: var(--yh-ink-dim); strong { margin-right: 6px; color: var(--yh-ink); } .yh-arrow { color: var(--yh-accent); } }
 
-  // ---- 按钮 ----
   .yh-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    height: 31px;
-    padding: 0 11px;
-    border-radius: $r-sm;
-    border: 1px solid var(--yh-line-strong);
-    background: var(--yh-raise);
-    color: var(--yh-ink);
-    cursor: pointer;
-    font-size: $fs-xs;
-    font-weight: $fw-medium;
-    white-space: nowrap;
-    @include ease(background, border-color, color);
-    &:hover:not(:disabled) {
-      background: var(--yh-hover);
-    }
-    &:disabled {
-      opacity: 0.48;
-      cursor: not-allowed;
-    }
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 31px; padding: 0 11px;
+    border-radius: $r-sm; border: 1px solid var(--yh-line-strong); background: var(--yh-raise); color: var(--yh-ink);
+    cursor: pointer; font-size: $fs-xs; font-weight: $fw-medium; white-space: nowrap; @include ease(background, border-color, color);
+    &:hover:not(:disabled) { background: var(--yh-hover); }
+    &:disabled { opacity: 0.48; cursor: not-allowed; }
     &.yh-btn-primary {
-      background: var(--yh-accent);
-      border-color: var(--yh-accent);
-      color: var(--yh-on-accent);
-      font-weight: $fw-semibold;
-      &:hover:not(:disabled) {
-        background: var(--yh-accent-bright);
-        border-color: var(--yh-accent-bright);
-      }
+      background: var(--yh-accent); border-color: var(--yh-accent); color: var(--yh-on-accent); font-weight: $fw-semibold;
+      &:hover:not(:disabled) { background: var(--yh-accent-bright); border-color: var(--yh-accent-bright); }
     }
     &.yh-btn-danger {
-      background: transparent;
-      border-color: transparent;
-      color: var(--yh-seal);
-      &:hover:not(:disabled),
-      &.is-confirm {
-        background: var(--yh-seal-soft);
-      }
-      &.is-confirm {
-        border-color: var(--yh-seal-line);
-      }
+      background: transparent; border-color: transparent; color: var(--yh-seal);
+      &:hover:not(:disabled), &.is-confirm { background: var(--yh-seal-soft); }
+      &.is-confirm { border-color: var(--yh-seal-line); }
     }
-    &.yh-btn-sm {
-      height: 25px;
-      padding: 0 9px;
-      font-size: $fs-2xs;
-      border-radius: $r-xs;
-    }
+    &.yh-btn-sm { height: 25px; padding: 0 9px; font-size: $fs-2xs; border-radius: $r-xs; }
     &.yh-interrupt {
-      flex: none;
-      height: 22px;
-      padding: 0 8px;
-      border-color: var(--yh-line-strong);
-      background: transparent;
-      &:hover:not(:disabled) {
-        background: var(--yh-seal-soft);
-        border-color: var(--yh-seal-line);
-        color: var(--yh-seal);
-      }
+      flex: none; height: 22px; padding: 0 8px; border-color: var(--yh-line-strong); background: transparent;
+      &:hover:not(:disabled) { background: var(--yh-seal-soft); border-color: var(--yh-seal-line); color: var(--yh-seal); }
     }
   }
 
-  // ---- 筛选与小标签 ----
-  .yh-filter-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px 10px;
-    margin-bottom: 10px;
-  }
-  .yh-chip-group,
-  .yh-tags {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
-  }
-  .yh-tags {
-    margin-top: 8px;
-  }
+  .yh-filter-row, .yh-chip-group, .yh-tags, .yh-fac-chips, .yh-log-diff, .yh-log-actions, .yh-region-links, .yh-tpl-actions { display: flex; flex-wrap: wrap; }
+  .yh-filter-row { gap: 6px 10px; margin-bottom: 10px; }
+  .yh-chip-group, .yh-tags, .yh-log-diff { gap: 5px; }
+  .yh-tags { margin-top: 8px; }
   .yh-chip {
-    padding: 2px 10px;
-    border: 1px solid var(--yh-line-strong);
-    border-radius: $r-pill;
-    background: transparent;
-    color: var(--yh-ink-dim);
-    font-size: $fs-xs;
-    cursor: pointer;
-    @include ease(background, border-color, color);
-    &:hover {
-      color: var(--yh-ink);
-      border-color: var(--yh-accent-line);
-    }
-    &.is-active {
-      background: var(--yh-ink);
-      border-color: var(--yh-ink);
-      color: var(--yh-panel);
-      font-weight: $fw-medium;
-    }
+    padding: 2px 10px; border: 1px solid var(--yh-line-strong); border-radius: $r-pill; background: transparent;
+    color: var(--yh-ink-dim); font-size: $fs-xs; cursor: pointer; @include ease(background, border-color, color);
+    &:hover { color: var(--yh-ink); border-color: var(--yh-accent-line); }
+    &.is-active { background: var(--yh-ink); border-color: var(--yh-ink); color: var(--yh-panel); font-weight: $fw-medium; }
   }
   .yh-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    max-width: 100%;
-    padding: 1px 7px;
-    border: 1px solid transparent;
-    border-radius: $r-xs;
-    background: var(--yh-bg);
-    color: var(--yh-ink-dim);
-    font-size: $fs-2xs;
-    line-height: 17px;
-    &.yh-badge-重大 {
-      background: var(--yh-seal-soft);
-      color: var(--yh-seal);
-      font-weight: $fw-semibold;
-    }
-    &.yh-badge-urgent,
-    &.yh-badge-add {
-      background: var(--yh-accent-soft);
-      color: var(--yh-accent);
-      font-weight: $fw-medium;
-    }
-    &.yh-badge-secret {
-      background: transparent;
-      border: 1px dashed var(--yh-ink-faint);
-    }
-    &.yh-badge-done {
-      color: var(--yh-ink-faint);
-    }
-    &.yh-badge-upd {
-      color: var(--yh-ink);
-    }
-    &.yh-badge-plain {
-      background: transparent;
-      border-color: var(--yh-line-strong);
-    }
+    display: inline-flex; align-items: center; gap: 3px; max-width: 100%; padding: 1px 7px;
+    border: 1px solid transparent; border-radius: $r-xs; background: var(--yh-bg); color: var(--yh-ink-dim); font-size: $fs-2xs; line-height: 17px;
+    &.yh-badge-重大 { background: var(--yh-seal-soft); color: var(--yh-seal); font-weight: $fw-semibold; }
+    &.yh-badge-urgent, &.yh-badge-add { background: var(--yh-accent-soft); color: var(--yh-accent); font-weight: $fw-medium; }
+    &.yh-badge-secret { background: transparent; border: 1px dashed var(--yh-ink-faint); }
+    &.yh-badge-done { color: var(--yh-ink-faint); }
+    &.yh-badge-upd { color: var(--yh-ink); }
+    &.yh-badge-plain { background: transparent; border-color: var(--yh-line-strong); }
   }
 
-  // ---- 动态(卡片化 + 重大朱砂印条) ----
-  .yh-feed {
-    list-style: none;
-    display: flex;
-    flex-direction: column;
-    gap: 9px;
-    margin: 0;
-    padding: 0;
-  }
+  .yh-feed { gap: 9px; }
   .yh-feed-item {
-    position: relative;
-    padding: 11px 13px;
-    @include surface;
-    @include ease(border-color);
-    &:hover {
-      border-color: var(--yh-line-strong);
-    }
-    // 重大: 左侧朱砂印条(底部徽标已标"重大", 标题前不再叠小方块); 已结束: 整卡变淡
-    &.scale-重大 {
-      border-left: 3px solid var(--yh-seal);
-    }
-    &.is-已结束 {
-      opacity: 0.58;
-    }
-    &:hover,
-    &:focus-within {
-      .yh-feed-edit,
-      .yh-feed-remove {
-        opacity: 1;
-      }
-    }
+    position: relative; padding: 11px 13px; @include ease(border-color);
+    &:hover { border-color: var(--yh-line-strong); }
+    &.scale-重大 { border-left: 3px solid var(--yh-seal); }
+    &.is-已结束 { opacity: 0.58; }
+    &:hover, &:focus-within { .yh-feed-edit, .yh-feed-remove { opacity: 1; } }
   }
-  .yh-feed-main {
-    min-width: 0;
-  }
+  .yh-feed-main { min-width: 0; }
   .yh-feed-meta-top {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 2px 7px;
-    padding-right: 52px;
-    font-family: var(--yh-mono);
-    @include faint($fs-2xs);
-    @include num;
-    span + span::before {
-      content: '·';
-      margin-right: 7px;
-    }
+    display: flex; flex-wrap: wrap; gap: 2px 7px; padding-right: 52px; font-family: var(--yh-mono); @include faint($fs-2xs);
+    span + span::before { content: '·'; margin-right: 7px; }
   }
-  .yh-feed-head {
-    margin-top: 4px;
-  }
-  .yh-feed-title {
-    display: block;
-    font-family: var(--yh-serif);
-    font-size: $fs-md;
-    font-weight: $fw-semibold;
-    line-height: $lh-snug;
-  }
-  .yh-feed-edit,
-  .yh-feed-remove {
-    position: absolute;
-    top: 8px;
-    width: 24px;
-    height: 24px;
-    opacity: 0;
-    color: var(--yh-ink-faint);
-  }
-  .yh-feed-edit {
-    right: 32px;
-  }
-  .yh-feed-remove {
-    right: 6px;
-    &:hover {
-      color: var(--yh-seal);
-      background: var(--yh-seal-soft);
-    }
-  }
-  .yh-feed-desc {
-    margin: 4px 0 0;
-    color: var(--yh-ink-dim);
-  }
-  .yh-feed-cause {
-    margin: 5px 0 0;
-    @include faint;
-  }
+  .yh-feed-head, .yh-world-main { margin: 4px 0 0; }
+  .yh-feed-title { display: block; font-family: var(--yh-serif); font-size: $fs-md; font-weight: $fw-semibold; line-height: $lh-snug; }
+  .yh-feed-edit, .yh-feed-remove { position: absolute; top: 8px; width: 24px; height: 24px; opacity: 0; color: var(--yh-ink-faint); }
+  .yh-feed-edit { right: 32px; }
+  .yh-feed-remove { right: 6px; &:hover { color: var(--yh-seal); background: var(--yh-seal-soft); } }
+  .yh-feed-desc { margin: 4px 0 0; color: var(--yh-ink-dim); }
+  .yh-feed-cause { margin: 5px 0 0; @include faint; }
   .yh-collapse {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 2px 0;
-    border: 0;
-    background: transparent;
-    color: var(--yh-ink-dim);
-    font-size: $fs-xs;
-    cursor: pointer;
-    &:hover {
-      color: var(--yh-ink);
-    }
-    svg {
-      transition: transform $dur $ease;
-      &.is-flipped {
-        transform: rotate(-90deg);
-      }
-    }
+    display: inline-flex; align-items: center; gap: 5px; padding: 2px 0; border: 0; background: transparent;
+    color: var(--yh-ink-dim); font-size: $fs-xs; cursor: pointer;
+    &:hover { color: var(--yh-ink); }
+    svg { transition: transform $dur $ease; &.is-flipped { transform: rotate(-90deg); } }
   }
-  .yh-trail-toggle {
-    margin-top: 7px;
-    @include faint;
-  }
+  .yh-trail-toggle { margin-top: 7px; @include faint; }
   .yh-feed-trail {
-    list-style: none;
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    margin: 5px 0 0;
-    padding: 3px 0 2px 12px;
-    border-left: 2px solid var(--yh-accent-line);
-    li {
-      display: flex;
-      align-items: baseline;
-      gap: 8px;
-    }
+    gap: 5px; margin: 5px 0 0; padding: 3px 0 2px 12px; border-left: 2px solid var(--yh-accent-line);
+    li { display: flex; align-items: baseline; gap: 8px; }
   }
-  .yh-trail-time {
-    flex: none;
-    font-family: var(--yh-mono);
-    @include faint($fs-2xs);
-    @include num;
-  }
-  .yh-trail-text {
-    font-size: $fs-xs;
-    color: var(--yh-ink-dim);
-  }
-  .yh-inline-edit {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .yh-edit-row {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
-    gap: 7px;
-  }
-  .yh-edit-actions {
-    display: flex;
-    gap: 6px;
-  }
+  .yh-trail-time { flex: none; font-family: var(--yh-mono); @include faint($fs-2xs); }
+  .yh-trail-text { font-size: $fs-xs; color: var(--yh-ink-dim); }
+  .yh-inline-edit, .yh-world-list, .yh-world-edit, .yh-log-record, .yh-tpl-box { gap: 8px; }
+  .yh-edit-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 7px; }
+  .yh-edit-actions { display: flex; gap: 6px; }
 
-  // ---- 组织 ----
   .yh-fac-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-bottom: 10px;
-    .yh-chip {
-      padding: 3px 11px;
-      font-size: $fs-xs;
-      &.is-active {
-        background: var(--yh-accent-soft);
-        border-color: var(--yh-accent-line);
-        color: var(--yh-accent);
-      }
-    }
+    gap: 6px; margin-bottom: 10px;
+    .yh-chip { padding: 3px 11px; font-size: $fs-xs; &.is-active { background: var(--yh-accent-soft); border-color: var(--yh-accent-line); color: var(--yh-accent); } }
   }
-  .yh-detail {
-    padding: 12px 14px;
-    @include surface;
-  }
-  .yh-detail-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    margin-bottom: 6px;
-    h3 {
-      margin: 0;
-      font-family: var(--yh-serif);
-      font-size: $fs-lg;
-      font-weight: $fw-bold;
-      line-height: $lh-snug;
-    }
-  }
-  .yh-detail-actions {
-    display: flex;
-    gap: 2px;
-  }
-  .yh-detail-rows {
-    display: flex;
-    flex-direction: column;
-    margin: 0;
-  }
-  .yh-detail-row {
-    @include kv-grid;
-    gap: 10px;
-    padding: 7px 0;
-    @include divided;
-  }
-  .yh-detail-hint {
-    margin: 10px 0 0;
-    @include faint($fs-2xs);
-  }
-  .yh-mini-title {
-    color: var(--yh-accent);
-    cursor: pointer;
-    text-decoration: underline;
-    text-decoration-color: var(--yh-accent-line);
-    text-underline-offset: 3px;
-    &:hover {
-      color: var(--yh-accent-bright);
-      text-decoration-color: currentColor;
-    }
-  }
-  .yh-related-event {
-    display: inline-block;
-    margin-right: 10px;
-  }
-  .yh-mini-empty {
-    margin: 0;
-    @include faint;
-  }
+  .yh-detail { padding: 12px 14px; }
+  .yh-detail-head, .yh-world-edit-head, .yh-log-right-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .yh-detail-head { margin-bottom: 6px; h3 { margin: 0; font-family: var(--yh-serif); font-size: $fs-lg; font-weight: $fw-bold; line-height: $lh-snug; } }
+  .yh-detail-actions { display: flex; gap: 2px; }
+  .yh-detail-row { gap: 10px; padding: 7px 0; }
+  .yh-mini-title { color: var(--yh-accent); cursor: pointer; text-decoration: underline; text-decoration-color: var(--yh-accent-line); text-underline-offset: 3px; &:hover { color: var(--yh-accent-bright); text-decoration-color: currentColor; } }
+  .yh-related-event { display: inline-block; margin-right: 10px; }
+  .yh-mini-empty, .yh-world-hint { @include faint; }
+  .yh-world-hint { margin: 0 0 8px; }
 
-  // ---- 世界(五层档案) ----
-  .yh-world-hint {
-    margin: 0 0 8px;
-    @include faint;
-  }
   .yh-world-sec {
-    @include divided;
     > summary {
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      padding: 10px 0;
-      list-style: none;
-      cursor: pointer;
-      user-select: none;
-      font-weight: $fw-semibold;
-      &::-webkit-details-marker {
-        display: none;
-      }
-      em {
-        font-style: normal;
-        font-family: var(--yh-mono);
-        font-weight: $fw-regular;
-        @include faint($fs-2xs);
-        @include num;
-      }
-      .yh-world-caret {
-        color: var(--yh-ink-faint);
-        transition: transform $dur $ease;
-      }
-      &:hover {
-        color: var(--yh-accent);
-      }
+      display: flex; align-items: center; gap: 7px; padding: 10px 0; list-style: none; cursor: pointer; user-select: none; font-weight: $fw-semibold;
+      &::-webkit-details-marker { display: none; }
+      em { font-style: normal; font-family: var(--yh-mono); font-weight: $fw-regular; @include faint($fs-2xs); }
+      .yh-world-caret { color: var(--yh-ink-faint); transition: transform $dur $ease; }
+      &:hover { color: var(--yh-accent); }
     }
-    &:not([open]) > summary .yh-world-caret {
-      transform: rotate(-90deg);
-    }
-    > .yh-mini-empty {
-      padding: 2px 0 10px;
-    }
+    &:not([open]) > summary .yh-world-caret { transform: rotate(-90deg); }
+    > .yh-mini-empty { padding: 2px 0 10px; }
   }
-  .yh-world-add {
-    margin-left: auto;
-  }
-  .yh-world-list {
-    list-style: none;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin: 0 0 10px;
-    padding: 0;
-  }
+  .yh-world-add { margin-left: auto; }
+  .yh-world-list { margin: 0 0 10px; }
   .yh-world-grid {
-    list-style: none;
-    margin: 0 0 10px;
-    padding: 0;
-    display: grid;
-    /* 必须是 auto-fit, 不能是 auto-fill: 子项是 metricEntries, 数量可变, 可以只有 1 个;
-       auto-fill 会把一行铺满空轨道, 那一张卡就挤在最左边。(判据: tests/bifang-网格自动填充.test.ts) */
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 8px;
+    margin: 0 0 10px; display: grid;
+    /* auto-fit 而非 auto-fill：子项数量可变，避免单卡挤在最左 */
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px;
   }
-  .yh-world-card {
-    padding: 10px 12px;
-    @include surface;
-  }
-  .yh-world-card-head {
-    display: flex;
-    align-items: baseline;
-    flex-wrap: wrap;
-    gap: 6px;
-    strong {
-      font-family: var(--yh-serif);
-    }
-  }
-  .yh-world-delta {
-    line-height: $lh-snug;
-    @include faint($fs-2xs);
-  }
-  .yh-world-main {
-    margin: 4px 0 0;
-  }
+  .yh-world-card { padding: 10px 12px; }
+  .yh-world-card-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; strong { font-family: var(--yh-serif); } }
+  .yh-world-delta { line-height: $lh-snug; @include faint($fs-2xs); }
   .yh-world-fields {
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
-    gap: 3px 10px;
-    align-items: baseline;
-    margin: 6px 0 0;
-    font-size: $fs-xs;
-    > div {
-      display: contents;
-    }
-    dt {
-      color: var(--yh-ink-faint);
-    }
-    dd {
-      margin: 0;
-      color: var(--yh-ink-dim);
-    }
+    display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 10px; align-items: baseline; margin: 6px 0 0; font-size: $fs-xs;
+    > div { display: contents; }
+    dt { color: var(--yh-ink-faint); }
+    dd { margin: 0; color: var(--yh-ink-dim); }
   }
-  .yh-maturity-临近 {
-    background: var(--yh-accent-soft);
-    color: var(--yh-accent);
-  }
-  .yh-maturity-已发生 {
-    background: var(--yh-seal-soft);
-    color: var(--yh-seal);
-  }
-  .yh-maturity-酝酿,
-  .yh-maturity-已失效 {
-    color: var(--yh-ink-faint);
-  }
-  .yh-metric-card {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-  }
-  .yh-metric-top {
-    display: flex;
-    align-items: flex-start;
-    gap: 6px;
-    .yh-world-card-actions {
-      flex-shrink: 0;
-      margin-left: auto;
-    }
-  }
-  .yh-metric-head {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    flex: 1;
-    min-width: 0;
-  }
-  .yh-metric-name {
-    font-size: $fs-xs;
-    font-weight: $fw-medium;
-    line-height: $lh-snug;
-    color: var(--yh-ink);
-    overflow-wrap: anywhere;
-  }
-  .yh-metric-scope {
-    overflow-wrap: anywhere;
-  }
-  .yh-metric-main {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 3px 8px;
-  }
-  .yh-metric-value {
-    font-family: var(--yh-mono);
-    font-size: $fs-md;
-    font-weight: $fw-bold;
-    line-height: $lh-snug;
-    overflow-wrap: anywhere;
-    @include num;
-  }
-  .yh-metric-trend {
-    flex-shrink: 0;
-    white-space: nowrap;
-    @include faint($fs-2xs);
-  }
-  .yh-metric-note {
-    margin: 0;
-    line-height: $lh-normal;
-    @include faint($fs-2xs);
-  }
-  .yh-world-card-actions {
-    display: flex;
-    flex-shrink: 0;
-    gap: 2px;
-    margin-left: auto;
-    opacity: 0;
-    @include ease(opacity);
-  }
-  .yh-world-card:hover .yh-world-card-actions,
-  .yh-world-card:focus-within .yh-world-card-actions {
-    opacity: 1;
-  }
-  .yh-world-act {
-    @include ghost-icon(22px, $r-xs, var(--yh-ink-faint));
-  }
-  // 世界编辑表单.vue
-  .yh-world-edit {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin-bottom: 10px;
-    padding: 10px 12px 12px;
-    @include surface(var(--yh-accent-line));
-  }
-  .yh-world-edit-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    strong {
-      font-family: var(--yh-serif);
-      font-size: $fs-md;
-    }
-  }
+  .yh-maturity-临近 { background: var(--yh-accent-soft); color: var(--yh-accent); }
+  .yh-maturity-已发生 { background: var(--yh-seal-soft); color: var(--yh-seal); }
+  .yh-maturity-酝酿, .yh-maturity-已失效 { color: var(--yh-ink-faint); }
+  .yh-metric-card, .yh-log-section { gap: 5px; }
+  .yh-metric-top { display: flex; align-items: flex-start; gap: 6px; .yh-world-card-actions { flex-shrink: 0; margin-left: auto; } }
+  .yh-metric-head { gap: 2px; flex: 1; min-width: 0; }
+  .yh-metric-name { font-size: $fs-xs; font-weight: $fw-medium; line-height: $lh-snug; color: var(--yh-ink); overflow-wrap: anywhere; }
+  .yh-metric-scope { overflow-wrap: anywhere; }
+  .yh-metric-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; }
+  .yh-metric-value { font-family: var(--yh-mono); font-size: $fs-md; font-weight: $fw-bold; line-height: $lh-snug; overflow-wrap: anywhere; }
+  .yh-metric-trend { flex-shrink: 0; white-space: nowrap; @include faint($fs-2xs); }
+  .yh-metric-note { line-height: $lh-normal; @include faint($fs-2xs); }
+  .yh-world-card-actions { display: flex; flex-shrink: 0; gap: 2px; margin-left: auto; opacity: 0; @include ease(opacity); }
+  .yh-world-card:hover .yh-world-card-actions, .yh-world-card:focus-within .yh-world-card-actions { opacity: 1; }
+  .yh-world-act { @include ghost-icon(22px, $r-xs, var(--yh-ink-faint)); }
+  .yh-world-edit { margin-bottom: 10px; padding: 10px 12px 12px; }
+  .yh-world-edit-head strong { font-family: var(--yh-serif); font-size: $fs-md; }
 
-  // ---- 日志(子页, 单栏) ----
-  .yh-page-logs,
-  .yh-page-settings {
-    gap: 14px;
-    padding-top: 14px;
-  }
-  .yh-log-left,
-  .yh-log-right {
-    display: flex;
-    flex-direction: column;
-    gap: 9px;
-    min-width: 0;
-  }
-  .yh-log-right {
-    padding-top: 14px;
-    border-top: 1px solid var(--yh-line);
-    > .yh-btn-sm {
-      align-self: flex-start;
-    }
-  }
-  .yh-transit-list .yh-rows-k {
-    min-width: 78px;
-  }
-  .yh-log-record {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 12px 13px;
-    @include surface;
-  }
-  .yh-log-meta {
-    margin: 0;
-    font-family: var(--yh-mono);
-    @include faint($fs-2xs);
-  }
-  .yh-log-summary {
-    margin: 0;
-  }
-  .yh-log-diff {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
-    .yh-badge {
-      white-space: normal;
-      word-break: break-word;
-      text-align: left;
-    }
-  }
-  .yh-log-section {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-  }
-  .yh-log-attempt {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding-top: 6px;
-    & + .yh-log-attempt {
-      margin-top: 2px;
-      border-top: 1px dashed var(--yh-line);
-    }
-  }
-  .yh-log-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 7px;
-  }
-  .yh-log-right-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .yh-log-right-actions {
-    display: flex;
-    gap: 5px;
-  }
-  .yh-pre {
-    @include code-surface;
-    margin: 0;
-    padding: 9px 11px;
-    white-space: pre-wrap;
-    &.yh-pre-short {
-      max-height: 160px;
-    }
-    &.yh-pre-error {
-      color: var(--yh-seal);
-      border-color: var(--yh-seal-line);
-    }
-  }
-  .yh-console {
-    @include code-surface;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    padding: 7px 11px;
-  }
-  .yh-console-line {
-    margin: 0;
-    &.is-warn {
-      color: var(--yh-ink);
-    }
-    &.is-error {
-      color: var(--yh-seal);
-    }
-  }
-  .yh-console-time {
-    margin-right: 7px;
-    color: var(--yh-ink-faint);
-  }
+  .yh-page-logs, .yh-page-settings { gap: 14px; padding-top: 14px; }
+  .yh-log-left, .yh-log-right { gap: 9px; min-width: 0; }
+  .yh-log-right { padding-top: 14px; border-top: 1px solid var(--yh-line); > .yh-btn-sm { align-self: flex-start; } }
+  .yh-transit-list .yh-rows-k { min-width: 78px; }
+  .yh-log-record { padding: 12px 13px; }
+  .yh-log-meta { font-family: var(--yh-mono); @include faint($fs-2xs); }
+  .yh-log-diff .yh-badge { white-space: normal; word-break: break-word; text-align: left; }
+  .yh-log-attempt { gap: 4px; padding-top: 6px; & + .yh-log-attempt { margin-top: 2px; border-top: 1px dashed var(--yh-line); } }
+  .yh-log-actions { gap: 7px; }
+  .yh-log-right-actions { display: flex; gap: 5px; }
+  .yh-pre { padding: 9px 11px; white-space: pre-wrap; &.yh-pre-short { max-height: 160px; } &.yh-pre-error { color: var(--yh-seal); border-color: var(--yh-seal-line); } }
+  .yh-console { gap: 3px; padding: 7px 11px; }
+  .yh-console-line { &.is-warn { color: var(--yh-ink); } &.is-error { color: var(--yh-seal); } }
+  .yh-console-time { margin-right: 7px; color: var(--yh-ink-faint); }
 
-  // ---- 设置(子页, 单栏) ----
-  .yh-set-stack,
-  .yh-set-col {
-    display: flex;
-    flex-direction: column;
-  }
-  .yh-set-stack {
-    gap: 14px;
-    & + .yh-set-stack {
-      padding-top: 14px;
-      border-top: 1px solid var(--yh-line);
-    }
-  }
-  .yh-set-col {
-    gap: 10px;
-    & + .yh-set-col {
-      padding-top: 14px;
-      border-top: 1px solid var(--yh-line);
-    }
-  }
-  .yh-field {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 0;
-  }
-  .yh-field-label {
-    font-size: $fs-xs;
-    color: var(--yh-ink-dim);
-  }
-  .yh-field-hint {
-    @include faint($fs-2xs);
-  }
+  .yh-set-stack { gap: 14px; & + .yh-set-stack { padding-top: 14px; border-top: 1px solid var(--yh-line); } }
+  .yh-set-col { gap: 10px; & + .yh-set-col { padding-top: 14px; border-top: 1px solid var(--yh-line); } }
+  .yh-field, .yh-test-result { gap: 4px; }
+  .yh-field { min-width: 0; }
+  .yh-field-label { font-size: $fs-xs; color: var(--yh-ink-dim); }
+  .yh-field-hint { @include faint($fs-2xs); }
   .yh-test-result {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 8px 10px;
-    border-radius: $r-sm;
-    border: 1px solid var(--yh-line-strong);
-    background: var(--yh-field);
-    font-size: $fs-2xs;
-    line-height: $lh-normal;
-    word-break: break-word;
-    &.is-ok {
-      border-color: var(--yh-accent-line);
-      background: var(--yh-accent-soft);
-    }
-    &.is-err {
-      border-color: var(--yh-seal);
-      background: var(--yh-seal-soft);
-    }
+    padding: 8px 10px; border-radius: $r-sm; border: 1px solid var(--yh-line-strong); background: var(--yh-field);
+    font-size: $fs-2xs; line-height: $lh-normal; word-break: break-word;
+    &.is-ok { border-color: var(--yh-accent-line); background: var(--yh-accent-soft); }
+    &.is-err { border-color: var(--yh-seal); background: var(--yh-seal-soft); }
   }
-  .yh-test-summary {
-    color: var(--yh-ink);
-    font-weight: $fw-medium;
-  }
-  .yh-test-line {
-    color: var(--yh-ink-dim);
-  }
-  .yh-field-pair {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 10px;
-  }
+  .yh-test-summary { color: var(--yh-ink); font-weight: $fw-medium; }
+  .yh-test-line { color: var(--yh-ink-dim); }
+  .yh-field-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
   .yh-input {
-    width: 100%;
-    min-width: 0;
-    padding: 6px 10px;
-    border-radius: $r-sm;
-    border: 1px solid var(--yh-line-strong);
-    background: var(--yh-field);
-    color: var(--yh-ink);
-    outline: none;
-    @include ease(border-color, box-shadow);
-    &::placeholder {
-      color: var(--yh-ink-faint);
-    }
-    &:focus {
-      border-color: var(--yh-accent);
-      box-shadow: 0 0 0 3px var(--yh-accent-soft);
-    }
+    width: 100%; min-width: 0; padding: 6px 10px; border-radius: $r-sm; border: 1px solid var(--yh-line-strong);
+    background: var(--yh-field); color: var(--yh-ink); outline: none; @include ease(border-color, box-shadow);
+    &::placeholder { color: var(--yh-ink-faint); }
+    &:focus { border-color: var(--yh-accent); box-shadow: 0 0 0 3px var(--yh-accent-soft); }
   }
-  textarea.yh-input {
-    min-height: 52px;
-    resize: vertical;
-    line-height: $lh-normal;
-  }
+  textarea.yh-input { min-height: 52px; resize: vertical; line-height: $lh-normal; }
   .yh-select {
-    appearance: none;
-    padding-right: 26px;
-    background-image:
-      linear-gradient(45deg, transparent 50%, var(--yh-ink-dim) 50%),
-      linear-gradient(135deg, var(--yh-ink-dim) 50%, transparent 50%);
-    background-position:
-      calc(100% - 15px) 55%,
-      calc(100% - 10px) 55%;
-    background-size: 5px 5px;
-    background-repeat: no-repeat;
-    option {
-      background: var(--yh-panel);
-      color: var(--yh-ink);
-    }
+    appearance: none; padding-right: 26px;
+    background-image: linear-gradient(45deg, transparent 50%, var(--yh-ink-dim) 50%), linear-gradient(135deg, var(--yh-ink-dim) 50%, transparent 50%);
+    background-position: calc(100% - 15px) 55%, calc(100% - 10px) 55%; background-size: 5px 5px; background-repeat: no-repeat;
+    option { background: var(--yh-panel); color: var(--yh-ink); }
   }
-  .yh-key-row,
-  .yh-preset-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    .yh-input {
-      flex: 1;
-    }
-  }
-  // 开关: 文字在左、开关在右; 勾选框只是视觉上藏起来(键盘仍能聚焦切换)
-  .yh-toggles {
-    display: flex;
-    flex-direction: column;
-  }
+  .yh-key-row, .yh-preset-row { display: flex; align-items: center; gap: 6px; .yh-input { flex: 1; } }
   .yh-toggle {
-    position: relative;
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 9px 0;
-    border-top: 1px solid var(--yh-line);
-    cursor: pointer;
-    &:first-child {
-      padding-top: 2px;
-      border-top: 0;
-    }
+    position: relative; display: flex; align-items: flex-start; justify-content: space-between;
+    gap: 12px; padding: 9px 0; border-top: 1px solid var(--yh-line); cursor: pointer;
+    &:first-child { padding-top: 2px; border-top: 0; }
     input {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      opacity: 0;
-      pointer-events: none;
-      &:checked + .yh-toggle-track {
-        background: var(--yh-accent);
-        &::after {
-          transform: translateX(14px);
-        }
-      }
-      &:focus-visible + .yh-toggle-track {
-        outline: 2px solid var(--yh-accent-line);
-        outline-offset: 2px;
-      }
+      position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none;
+      &:checked + .yh-toggle-track { background: var(--yh-accent); &::after { transform: translateX(14px); } }
+      &:focus-visible + .yh-toggle-track { outline: 2px solid var(--yh-accent-line); outline-offset: 2px; }
     }
   }
   .yh-toggle-track {
-    order: 2;
-    flex: none;
-    position: relative;
-    width: 34px;
-    height: 20px;
-    margin-top: 1px;
-    border-radius: $r-pill;
-    background: var(--yh-line-strong);
-    transition: background $dur $ease;
-    &::after {
-      content: '';
-      position: absolute;
-      left: 2px;
-      top: 2px;
-      width: 16px;
-      height: 16px;
-      border-radius: 50%;
-      background: var(--yh-knob);
-      transition: transform $dur $ease;
-    }
+    order: 2; flex: none; position: relative; width: 34px; height: 20px; margin-top: 1px;
+    border-radius: $r-pill; background: var(--yh-line-strong); transition: background $dur $ease;
+    &::after { content: ''; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--yh-knob); transition: transform $dur $ease; }
   }
-  .yh-toggle-text {
-    order: 1;
-    min-width: 0;
-    em {
-      display: block;
-      margin-top: 2px;
-      font-style: normal;
-      @include faint($fs-2xs);
-    }
-  }
-  .yh-about {
-    margin: 0;
-    padding-top: 12px;
-    border-top: 1px solid var(--yh-line);
-    font-family: var(--yh-mono);
-    @include faint($fs-2xs);
-  }
+  .yh-toggle-text { order: 1; min-width: 0; em { display: block; margin-top: 2px; font-style: normal; @include faint($fs-2xs); } }
+  .yh-about { padding-top: 12px; border-top: 1px solid var(--yh-line); font-family: var(--yh-mono); @include faint($fs-2xs); }
 
-  // ---- 空状态 / 选区 / 滚动条 / 焦点 ----
-  .yh-empty {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px;
-    padding: 28px 0;
-    color: var(--yh-ink-faint);
-    p {
-      margin: 0;
-      text-align: center;
-    }
-    &.yh-empty-slim {
-      padding: 14px 0;
-    }
-  }
-  ::selection {
-    background: var(--yh-accent-soft);
-  }
-  ::-webkit-scrollbar {
-    width: 7px;
-    height: 7px;
-  }
-  ::-webkit-scrollbar-thumb {
-    background: var(--yh-line-strong);
-    border-radius: $r-pill;
-    border: 2px solid transparent;
-    background-clip: padding-box;
-    &:hover {
-      background: var(--yh-ink-faint);
-      background-clip: padding-box;
-    }
-  }
-  ::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  button:focus-visible,
-  input:focus-visible,
-  select:focus-visible,
-  textarea:focus-visible {
-    outline: 2px solid var(--yh-accent-line);
-    outline-offset: 1px;
-  }
+  .yh-empty { gap: 8px; align-items: center; padding: 28px 0; color: var(--yh-ink-faint); p { margin: 0; text-align: center; } &.yh-empty-slim { padding: 14px 0; } }
+  ::selection { background: var(--yh-accent-soft); }
+  ::-webkit-scrollbar { width: 7px; height: 7px; }
+  ::-webkit-scrollbar-thumb { background: var(--yh-line-strong); border-radius: $r-pill; border: 2px solid transparent; background-clip: padding-box; &:hover { background: var(--yh-ink-faint); background-clip: padding-box; } }
+  ::-webkit-scrollbar-track { background: transparent; }
+  button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--yh-accent-line); outline-offset: 1px; }
 
-  // ---- 触屏: 没有 hover, 靠 hover 显形的操作按钮常显, 触摸目标放大 ----
   @media (hover: none) {
-    .yh-feed-edit,
-    .yh-feed-remove,
-    .yh-world-card-actions {
-      opacity: 0.85;
-    }
-    .yh-icon-btn {
-      width: 38px;
-      height: 38px;
-    }
-    .yh-world-act {
-      width: 30px;
-      height: 30px;
-    }
-    .yh-btn {
-      height: 38px;
-    }
+    .yh-feed-edit, .yh-feed-remove, .yh-world-card-actions { opacity: 0.85; }
+    .yh-icon-btn { width: 38px; height: 38px; }
+    .yh-world-act { width: 30px; height: 30px; }
+    .yh-btn { height: 38px; }
   }
 
-  // ---- 动效: 只有面板入场/退场、推进中的转圈 / 火苗 / 进度线; 系统要求减少动效时全部不放 ----
   @media (prefers-reduced-motion: no-preference) {
-    .yh-panel {
-      animation: yh-panel-in 0.22s $ease;
-      &.is-closing {
-        animation: yh-panel-out 0.16s $ease forwards;
-        pointer-events: none;
-      }
-    }
-    .yh-orb.is-updating::after {
-      animation: yh-spin 1.05s linear infinite;
-    }
-    .yh-orb.is-updating .yh-orb-mark {
-      animation: yh-flicker 1.35s ease-in-out infinite;
-    }
-    .yh-orb[data-state='err']::after {
-      animation: yh-err-pulse 2s ease-in-out infinite;
-    }
-    .yh-panel.is-updating .yh-progress i {
-      animation: yh-slide 1.25s ease-in-out infinite;
-    }
+    .yh-panel { animation: yh-panel-in 0.22s $ease; &.is-closing { animation: yh-panel-out 0.16s $ease forwards; pointer-events: none; } }
+    .yh-orb.is-updating::after { animation: yh-spin 1.05s linear infinite; }
+    .yh-orb.is-updating .yh-orb-mark { animation: yh-flicker 1.35s ease-in-out infinite; }
+    .yh-orb[data-state='err']::after { animation: yh-err-pulse 2s ease-in-out infinite; }
+    .yh-panel.is-updating .yh-progress i { animation: yh-slide 1.25s ease-in-out infinite; }
+    .yh-panel.is-wide .yh-brief > .is-active-pane, .yh-panel.is-wide .yh-page-logs, .yh-panel.is-wide .yh-page-settings { animation: yh-pane-fade 0.16s $ease; }
   }
-  @keyframes yh-panel-in {
-    from {
-      opacity: 0;
-      transform: translateY(8px) scale(0.965);
-    }
-    to {
-      opacity: 1;
-      transform: none;
-    }
-  }
-  @keyframes yh-panel-out {
-    from {
-      opacity: 1;
-      transform: none;
-    }
-    to {
-      opacity: 0;
-      transform: translateY(6px) scale(0.97);
-    }
-  }
-  @keyframes yh-spin {
-    to {
-      transform: rotate(360deg);
-    }
-  }
-  @keyframes yh-flicker {
-    0%,
-    100% {
-      opacity: 1;
-      transform: scale(1);
-    }
-    50% {
-      opacity: 0.72;
-      transform: scale(0.92, 0.96);
-    }
-  }
-  @keyframes yh-err-pulse {
-    0%,
-    100% {
-      opacity: 1;
-    }
-    50% {
-      opacity: 0.35;
-    }
-  }
-  @keyframes yh-slide {
-    from {
-      left: -40%;
-    }
-    to {
-      left: 100%;
-    }
-  }
+  @keyframes yh-panel-in { from { opacity: 0; transform: translateY(8px) scale(0.965); } to { opacity: 1; transform: none; } }
+  @keyframes yh-panel-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(6px) scale(0.97); } }
+  @keyframes yh-spin { to { transform: rotate(360deg); } }
+  @keyframes yh-flicker { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.72; transform: scale(0.92, 0.96); } }
+  @keyframes yh-err-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+  @keyframes yh-slide { from { left: -40%; } to { left: 100%; } }
+  @keyframes yh-pane-fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
-  // ---- 天时微标 / Diff 徽标 / 邻近胶囊 / 开局模板 ----
-  .yh-time-row {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .yh-ambient {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-size: $fs-xs;
-    color: var(--yh-ink-dim);
-    font-weight: $fw-regular;
-  }
+  .yh-time-row { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .yh-ambient { display: inline-flex; align-items: center; gap: 4px; font-size: $fs-xs; color: var(--yh-ink-dim); font-weight: $fw-regular; }
   .yh-diff-badge {
-    display: inline-flex;
-    align-items: center;
-    padding: 0 5px;
-    height: 16px;
-    border-radius: $r-xs;
-    font-size: $fs-2xs;
-    font-weight: $fw-semibold;
-    background: var(--yh-accent-soft);
-    color: var(--yh-accent);
-    border: 1px solid var(--yh-accent-line);
-    flex: none;
-    &.is-new {
-      background: var(--yh-accent);
-      color: var(--yh-on-accent);
-      border-color: transparent;
-    }
+    display: inline-flex; align-items: center; padding: 0 5px; height: 16px; border-radius: $r-xs; font-size: $fs-2xs;
+    font-weight: $fw-semibold; background: var(--yh-accent-soft); color: var(--yh-accent); border: 1px solid var(--yh-accent-line); flex: none;
+    &.is-new { background: var(--yh-accent); color: var(--yh-on-accent); border-color: transparent; }
   }
-  .yh-diff-dot {
-    display: inline-block;
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--yh-accent);
-    margin-left: 4px;
-    vertical-align: middle;
-  }
-  .yh-region-links {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    margin-top: 2px;
-  }
+  .yh-diff-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--yh-accent); margin-left: 4px; vertical-align: middle; }
+  .yh-region-links { gap: 4px; margin-top: 2px; }
   .yh-region-chip {
-    padding: 1px 8px;
-    border-radius: $r-pill;
-    border: 1px solid var(--yh-line-strong);
-    background: var(--yh-raise);
-    color: var(--yh-ink-dim);
-    font-size: $fs-xs;
-    cursor: pointer;
-    @include ease(background, color, border-color);
-    &:hover {
-      background: var(--yh-accent-soft);
-      color: var(--yh-accent);
-      border-color: var(--yh-accent-line);
-    }
+    padding: 1px 8px; border-radius: $r-pill; border: 1px solid var(--yh-line-strong); background: var(--yh-raise);
+    color: var(--yh-ink-dim); font-size: $fs-xs; cursor: pointer; @include ease(background, color, border-color);
+    &:hover { background: var(--yh-accent-soft); color: var(--yh-accent); border-color: var(--yh-accent-line); }
   }
-  .yh-tpl-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .yh-tpl-box {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin-top: 8px;
-  }
+  .yh-tpl-actions { gap: 8px; }
+  .yh-tpl-box { margin-top: 8px; }
 
-  // 紧凑模式零影响容器: 仅在 .yh-panel.is-wide 下激活通栏头版 + 齐头双栏
-  .yh-brief-main,
-  .yh-now-banner,
-  .yh-now-lead,
-  .yh-now-ctrl,
-  .yh-now-side,
-  .yh-chronicle-head,
-  .yh-fac-layout {
-    display: contents;
-  }
+  .yh-brief-main, .yh-now-banner, .yh-now-lead, .yh-now-ctrl, .yh-now-side, .yh-chronicle-head, .yh-fac-layout { display: contents; }
 
-  // =========================================================================
-  // 桌面端大面板 (.yh-panel.is-wide):
-  //   - 夜色灯火 / 宣纸晨光 暖炭质感 + 细下划线导航
-  //   - 简报: 上方通栏头版(左文右控) + 下方左动态(64%) / 右 sticky 信息栏(36%, 随滚贴顶不滚空)
-  //   - 组织(左名单右详情) / 档案(两列卡片网格) / 日志(双栏) / 设置(3 对 3 对称卡片双栏)
-  // =========================================================================
   .yh-panel.is-wide {
-    .yh-header {
-      background:
-        radial-gradient(ellipse 58% 120% at 10% -15%, var(--yh-accent-soft), transparent 68%),
-        linear-gradient(180deg, var(--yh-panel-top) 0%, var(--yh-panel) 100%);
-    }
-    .yh-bar {
-      padding: 12px 16px 0 24px;
-      gap: 8px;
-    }
-    .yh-hero {
-      display: flex;
-      align-items: flex-end;
-      justify-content: space-between;
-      gap: 16px;
-      padding: 8px 24px 0;
-    }
-    .yh-hero-time {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-      min-width: 0;
-    }
-    .yh-time-value {
-      font-size: $fs-display-sm;
-      line-height: $lh-tight;
-    }
-    .yh-time-sub {
-      margin-top: 0;
-      font-size: $fs-xs;
-    }
-    .yh-where {
-      margin: 0 0 2px;
-      flex: none;
-    }
-    .yh-progress {
-      margin-top: 10px;
-    }
-    // 细下划线导航: 去掉厚重药丸框, 留白更通透
-    .yh-jump {
-      padding: 0 24px;
-      gap: 20px;
-    }
+    .yh-header { background: radial-gradient(ellipse 58% 120% at 10% -15%, var(--yh-accent-soft), transparent 68%), linear-gradient(180deg, var(--yh-panel-top) 0%, var(--yh-panel) 100%); }
+    .yh-bar { padding: 12px 16px 0 24px; gap: 8px; }
+    .yh-hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding: 8px 24px 0; }
+    .yh-hero-time { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .yh-time-value { font-size: $fs-display-sm; line-height: $lh-tight; }
+    .yh-time-sub { margin-top: 0; font-size: $fs-xs; }
+    .yh-where { margin: 0 0 2px; flex: none; }
+    .yh-progress { margin-top: 10px; }
+    .yh-jump { padding: 0 24px; gap: 20px; }
     .yh-jump-item {
-      position: relative;
-      padding: 9px 2px;
-      border-radius: 0;
-      font-size: $fs-sm;
-      background: transparent;
-      box-shadow: none;
-      &:hover {
-        background: transparent;
-        color: var(--yh-ink);
-      }
+      position: relative; padding: 9px 2px; border-radius: 0; font-size: $fs-sm; background: transparent; box-shadow: none;
+      &:hover { background: transparent; color: var(--yh-ink); }
       &.is-active {
-        background: transparent;
-        box-shadow: none;
-        color: var(--yh-ink);
-        font-weight: $fw-semibold;
-        &::after {
-          content: '';
-          position: absolute;
-          left: 0;
-          right: 0;
-          bottom: 0;
-          height: 2px;
-          background: var(--yh-accent);
-        }
+        background: transparent; box-shadow: none; color: var(--yh-ink); font-weight: $fw-semibold;
+        &::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--yh-accent); }
       }
     }
-    .yh-jump-back {
-      margin: 6px 0;
-    }
-    .yh-page {
-      padding: 16px 24px 28px;
-    }
+    .yh-jump-back { margin: 6px 0; }
+    .yh-page { padding: 16px 24px 28px; }
 
-    // 简报大面板: 上通栏头版 + 下左动态(64%) / 右 sticky 信息栏(36%)
     .yh-brief {
-      > .yh-brief-main,
-      > .yh-sec {
-        display: none;
-      }
+      > .yh-brief-main, > .yh-sec { display: none; }
       > .yh-brief-main.is-active-pane {
-        display: flex;
-        flex-direction: column;
-        gap: 18px;
+        display: flex; flex-direction: column; gap: 18px;
         &.has-side {
-          display: grid;
-          grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr);
-          grid-template-rows: auto auto;
-          grid-template-areas:
-            'now now'
-            'feed side';
-          gap: 18px 20px;
-          align-items: start;
-          .yh-sec-now {
-            grid-area: now;
-          }
-          .yh-sec-chronicle {
-            grid-area: feed;
-            margin-top: 0;
-            padding-top: 0;
-            border-top: 0;
-          }
+          display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr); grid-template-rows: auto auto;
+          grid-template-areas: 'now now' 'feed side'; gap: 18px 20px; align-items: start;
+          .yh-sec-now { grid-area: now; }
+          .yh-sec-chronicle { grid-area: feed; margin-top: 0; padding-top: 0; border-top: 0; }
           .yh-now-side {
-            grid-area: side;
-            // 随右侧动态滚动稳稳贴顶, 彻底消除"左边滚很长、右边滚空"的长短脚感
-            position: sticky;
-            top: 0;
-            align-self: start;
-            display: flex;
-            flex-direction: column;
-            gap: 12px;
-            min-width: 0;
-            .yh-sec {
-              padding: 13px 14px;
-              margin-top: 0;
-              @include surface;
-              > .yh-sec-title {
-                margin-bottom: 8px;
-                justify-content: flex-start;
-                gap: 6px;
-                &::before {
-                  content: '';
-                  width: 4px;
-                  height: 4px;
-                  border-radius: 1px;
-                  background: var(--yh-accent);
-                  flex: none;
-                }
-              }
-              .yh-kv,
-              .yh-rows {
-                padding: 0;
-                background: transparent;
-                border: 0;
-                border-radius: 0;
-              }
-              .yh-rows li {
-                padding: 6px 0;
-              }
-            }
+            grid-area: side; position: sticky; top: 0; align-self: start; display: flex; flex-direction: column; gap: 12px; min-width: 0;
+            .yh-sec { padding: 13px 14px; margin-top: 0; @include surface; .yh-rows li { padding: 6px 0; } }
+            .yh-sec > .yh-sec-title { margin-bottom: 8px; }
+            .yh-kv, .yh-rows { padding: 0; background: transparent; border: 0; border-radius: 0; }
           }
         }
-        // 动态栏头: 标题与筛选同行, 视觉利落
+        .yh-now-side .yh-sec > .yh-sec-title, .yh-chronicle-head .yh-sec-title {
+          justify-content: flex-start; gap: 6px;
+          &::before { content: ''; width: 4px; height: 4px; border-radius: 1px; background: var(--yh-accent); flex: none; }
+        }
         .yh-chronicle-head {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 8px;
-          min-height: 26px;
-          margin-bottom: 10px;
-          .yh-sec-title {
-            margin-bottom: 0;
-            justify-content: flex-start;
-            gap: 6px;
-            flex: none;
-            &::before {
-              content: '';
-              width: 4px;
-              height: 4px;
-              border-radius: 1px;
-              background: var(--yh-accent);
-              flex: none;
-            }
-          }
-          .yh-filter-row {
-            margin-bottom: 0;
-            gap: 4px 8px;
-            justify-content: flex-end;
-          }
-          .yh-chip {
-            padding: 1px 8px;
-            font-size: $fs-2xs;
-          }
+          display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; margin-bottom: 10px;
+          .yh-sec-title { margin-bottom: 0; flex: none; }
+          .yh-filter-row { margin-bottom: 0; gap: 4px 8px; justify-content: flex-end; }
+          .yh-chip { padding: 1px 8px; font-size: $fs-2xs; }
         }
-        // 无右侧副栏时: 动态自然铺成两列卡片
         &:not(.has-side) {
-          .yh-sec-chronicle {
-            margin-top: 0;
-            padding-top: 0;
-            border-top: 0;
-          }
-          .yh-feed {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 12px;
-            align-items: start;
-          }
+          .yh-sec-chronicle { margin-top: 0; padding-top: 0; border-top: 0; }
+          .yh-feed { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
         }
       }
-      > .yh-sec.is-active-pane {
-        display: block;
-        margin-top: 0;
-        padding-top: 0;
-        border-top: 0;
-      }
-      .yh-sec-now {
-        padding: 0;
-        margin-top: 0;
-        border-top: 0;
-      }
-      // 上方通栏头版: 左文右控, 紧凑精致
+      > .yh-sec.is-active-pane { display: block; margin-top: 0; padding-top: 0; border-top: 0; }
+      .yh-sec-now { padding: 0; margin-top: 0; border-top: 0; }
       .yh-now-banner {
-        display: grid;
-        grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
-        gap: 14px 22px;
-        align-items: center;
-        padding: 14px 18px;
-        @include surface;
-        border-left: 3px solid var(--yh-accent);
+        display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 14px 22px;
+        align-items: center; padding: 14px 18px; @include surface; border-left: 3px solid var(--yh-accent);
       }
-      .yh-now-lead {
-        display: block;
-        min-width: 0;
-      }
-      .yh-mood-quote {
-        padding: 0;
-        background: transparent;
-        border: 0;
-        border-radius: 0;
-      }
-      .yh-now-empty {
-        padding: 0;
-        background: transparent;
-        border: 0;
-      }
-      .yh-now-ctrl {
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-        min-width: 0;
-        padding-left: 20px;
-        border-left: 1px solid var(--yh-line);
-      }
-      .yh-now-actions {
-        margin-top: 0;
-        .yh-btn-primary {
-          flex: 0 0 auto;
-          padding: 0 16px;
-        }
-      }
-      .yh-chat-speed {
-        margin-top: 0;
-      }
-      .yh-now-meta {
-        margin-top: 0;
-      }
+      .yh-now-lead { display: block; min-width: 0; }
+      .yh-mood-quote, .yh-now-empty { padding: 0; background: transparent; border: 0; border-radius: 0; }
+      .yh-now-ctrl { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-left: 20px; border-left: 1px solid var(--yh-line); }
+      .yh-now-actions { margin-top: 0; .yh-btn-primary { flex: 0 0 auto; padding: 0 16px; } }
+      .yh-chat-speed, .yh-now-meta { margin-top: 0; }
     }
 
-    // 动态卡片: 背景暗底嵌块 + 重大事件朱砂印边与极淡暖底
-    .yh-feed {
-      gap: 10px;
-    }
+    .yh-feed { gap: 10px; }
     .yh-feed-item {
       padding: 14px 16px;
-      &.is-editing {
-        grid-column: 1 / -1;
-      }
-      &.scale-重大 {
-        background:
-          linear-gradient(90deg, var(--yh-seal-soft) 0%, transparent 44%),
-          var(--yh-raise);
-      }
+      &.is-editing { grid-column: 1 / -1; }
+      &.scale-重大 { background: linear-gradient(90deg, var(--yh-seal-soft) 0%, transparent 44%), var(--yh-raise); }
     }
-    .yh-feed-cause {
-      margin-top: 8px;
-      padding: 7px 10px;
-      border-radius: $r-sm;
-      background: var(--yh-bg);
-      border: 1px solid var(--yh-line);
-    }
-
-    // 组织: 左列表 + 右详情主从双栏
-    .yh-fac-layout {
-      display: grid;
-      grid-template-columns: 220px minmax(0, 1fr);
-      gap: 18px;
-      align-items: start;
-    }
+    .yh-feed-cause { margin-top: 8px; padding: 7px 10px; border-radius: $r-sm; background: var(--yh-bg); border: 1px solid var(--yh-line); }
+    .yh-fac-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 18px; align-items: start; }
     .yh-fac-chips {
-      flex-direction: column;
-      flex-wrap: nowrap;
-      gap: 4px;
-      margin-bottom: 0;
-      padding: 6px;
-      @include surface;
+      flex-direction: column; flex-wrap: nowrap; gap: 4px; margin-bottom: 0; padding: 6px; @include surface;
       .yh-chip {
-        width: 100%;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 8px 12px;
-        border-radius: $r-sm;
-        border-color: transparent;
-        text-align: left;
-        font-size: $fs-sm;
-        &:hover {
-          background: var(--yh-hover);
-          border-color: transparent;
-        }
-        &.is-active {
-          background: var(--yh-accent-soft);
-          border-color: var(--yh-accent-line);
-          color: var(--yh-accent);
-          font-weight: $fw-semibold;
-        }
+        width: 100%; display: flex; align-items: center; justify-content: space-between;
+        padding: 8px 12px; border-radius: $r-sm; border-color: transparent; text-align: left; font-size: $fs-sm;
+        &:hover { background: var(--yh-hover); border-color: transparent; }
+        &.is-active { background: var(--yh-accent-soft); border-color: var(--yh-accent-line); color: var(--yh-accent); font-weight: $fw-semibold; }
       }
     }
-    .yh-detail {
-      padding: 18px 20px;
-    }
-
-    // 档案: 形势 / 地区 / 暗线 / 日程 卡片两列网格
-    .yh-world-list {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
-      align-items: start;
-    }
-    .yh-world-grid {
-      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-      gap: 10px;
-    }
-    .yh-world-card {
-      padding: 13px 15px;
-    }
-
-    // 日志: 左右双栏
-    .yh-page-logs {
-      display: grid;
-      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
-      gap: 20px;
-      align-items: start;
-    }
-    .yh-log-right {
-      padding-top: 0;
-      padding-left: 20px;
-      border-top: 0;
-      border-left: 1px solid var(--yh-line);
-    }
-    .yh-pre {
-      max-height: 300px;
-      &.yh-pre-short {
-        max-height: 240px;
-      }
-    }
-    .yh-console {
-      max-height: 260px;
-    }
-
-    // 设置: 左右 3 对 3 对称卡片化双栏
-    .yh-page-settings {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-      gap: 16px 20px;
-      align-items: start;
-    }
-    .yh-set-stack {
-      gap: 16px;
-      & + .yh-set-stack {
-        padding-top: 0;
-        border-top: 0;
-      }
-    }
-    .yh-set-col {
-      padding: 16px 18px;
-      @include surface;
-      & + .yh-set-col {
-        padding-top: 16px;
-        border-top: 1px solid var(--yh-line);
-      }
-    }
-    .yh-about {
-      grid-column: 1 / -1;
-    }
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .yh-panel.is-wide .yh-brief > .is-active-pane,
-    .yh-panel.is-wide .yh-page-logs,
-    .yh-panel.is-wide .yh-page-settings {
-      animation: yh-pane-fade 0.16s $ease;
-    }
-  }
-  @keyframes yh-pane-fade {
-    from {
-      opacity: 0;
-      transform: translateY(4px);
-    }
-    to {
-      opacity: 1;
-      transform: none;
-    }
+    .yh-detail { padding: 18px 20px; }
+    .yh-world-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: start; }
+    .yh-world-grid { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+    .yh-world-card { padding: 13px 15px; }
+    .yh-page-logs { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 20px; align-items: start; }
+    .yh-log-right { padding-top: 0; padding-left: 20px; border-top: 0; border-left: 1px solid var(--yh-line); }
+    .yh-pre { max-height: 300px; &.yh-pre-short { max-height: 240px; } }
+    .yh-console { max-height: 260px; }
+    .yh-page-settings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 20px; align-items: start; }
+    .yh-set-stack { gap: 16px; & + .yh-set-stack { padding-top: 0; border-top: 0; } }
+    .yh-set-col { padding: 16px 18px; @include surface; & + .yh-set-col { padding-top: 16px; border-top: 1px solid var(--yh-line); } }
+    .yh-about { grid-column: 1 / -1; }
   }
 }

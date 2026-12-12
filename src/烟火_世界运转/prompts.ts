@@ -116,244 +116,156 @@ json
 - 改旧阶段或公开性必须提供本次变化或结束/曝光依据，不能用缺省值翻转。
 - 不返回思考过程、围栏、解释文字；只输出协议规定的 JSON。`;
 
-/** 本轮看得见的文本里有没有提到它(id 原样, 标题至少 2 个字才算, 免得单字误中) */
-function 被提及(提及: string, ...名: (string | undefined)[]): boolean {
-  return 名.some(n => !!n && n.trim().length >= 2 && 提及.includes(n.trim()));
-}
-
-/** 只读清单里, 终止暗线最多列最近几条(本轮提到的另算, 不受这个数限制) */
+const 被提及 = (ref: string, ...names: (string | undefined)[]) => names.some(n => !!n && n.trim().length >= 2 && ref.includes(n.trim()));
 const 终止暗线近期条数 = 10;
 
-/** 【已经了结的事(只读)】(v2.9.6 裁剪): 只列 近 30 世界日内结束的 + 本轮正文/输入/世界书/记忆里提到的;
- *  时间解析不了的照旧列出(不猜)。墓碑本身完整保留、只增不减 —— 全量列会让请求体随游玩无限变长。
- *  没列出的旧事, 模型若真拿同一 id/标题重开, 脚本照旧按全量墓碑拦下, 不靠这一行。 */
 function 了结只读文本(world: WorldData, 提及: string): string {
-  const 今 = 解析日期(world.世界.时间)?.天;
-  let 略 = 0;
-  const 列 = (world.已结束 ?? []).flatMap(event => {
-    const 天 = 解析日期(event.时间)?.天;
-    const 近 = 今 == null || 天 == null || (今 - 天) / 86400000 <= 了结注入窗口天数;
-    if (!近 && !被提及(提及, event.id, event.标题)) { 略++; return []; }
-    return [`${event.id || '(无id)'} ${event.标题}${event.结束原因 ? `：${event.结束原因}` : ''}`];
+  const now = 解析日期(world.世界.时间)?.天;
+  let skipped = 0;
+  const rows = (world.已结束 ?? []).flatMap(ev => {
+    const d = 解析日期(ev.时间)?.天;
+    if (now != null && d != null && (now - d) / 86400000 > 了结注入窗口天数 && !被提及(提及, ev.id, ev.标题)) { skipped++; return []; }
+    return [`${ev.id || '(无id)'} ${ev.标题}${ev.结束原因 ? `：${ev.结束原因}` : ''}`];
   });
-  const 文本 = 列.length ? 列.join('；') : '(无)';
-  return 略 ? `${文本}（另有${略}件更早了结、近来没人提起的旧事，从略）` : 文本;
+  const text = rows.length ? rows.join('；') : '(无)';
+  return skipped ? `${text}（另有${skipped}件更早了结、近来没人提起的旧事，从略）` : text;
 }
 
-/** 【已终止的暗线(只读)】(v2.9.5; v2.9.6 裁剪): 只列标题, 最近 10 条 + 本轮提到的; 没有就整段不出 ——
- *  模型不知道它死了会拿同一标题再报一次, 被脚本静默丢掉, 白占一轮。同名复活照旧由脚本按全量归档拦。 */
-function 终止暗线文本(world: WorldData, 提及: string): string {
-  const 全部 = [...new Set((world.已失效暗线 ?? []).map(seed => seed.标题).filter(Boolean))];
-  const 近期 = new Set(全部.slice(-终止暗线近期条数));
-  const 标题 = 全部.filter(t => 近期.has(t) || 被提及(提及, t));
-  return 标题.length ? `
-【已终止的暗线(只读)】${标题.join('；')} 已发生或已失效，不要再以同一标题新增或维护它们。` : '';
-}
-
-/** 【已解体的组织(只读)】: 只列最近 10 个 + 本轮提到的; 空就不出 */
-function 解体组织文本(world: WorldData, 提及: string): string {
-  const 全部 = [...new Set((world.已解体组织 ?? []).map(item => item.名称).filter(Boolean))];
-  const 近期 = new Set(全部.slice(-终止暗线近期条数));
-  const 名称 = 全部.filter(t => 近期.has(t) || 被提及(提及, t));
-  return 名称.length ? `
-【已解体的组织(只读)】${名称.join('；')} 已破产、解散或覆灭，不要再以同一名称新增或维护它们。` : '';
-}
-
-/** 【已平息的形势(只读)】: 只列最近 10 条 + 本轮提到的; 空就不出 */
-function 平息形势文本(world: WorldData, 提及: string): string {
-  const 全部 = [...new Set((world.已平息形势 ?? []).map(item => item.名称).filter(Boolean))];
-  const 近期 = new Set(全部.slice(-终止暗线近期条数));
-  const 名称 = 全部.filter(t => 近期.has(t) || 被提及(提及, t));
-  return 名称.length ? `
-【已平息的形势(只读)】${名称.join('；')} 已彻底平息或终结，不要再以同一名称新增或维护它们。` : '';
+function 只读归档段(names: readonly (string | undefined)[], 提及: string, title: string, suffix: string): string {
+  const all = [...new Set(names.filter((x): x is string => !!x))];
+  const recent = new Set(all.slice(-终止暗线近期条数));
+  const picked = all.filter(t => recent.has(t) || 被提及(提及, t));
+  return picked.length ? `\n【${title}】${picked.join('；')} ${suffix}` : '';
 }
 
 const 跨区覆盖词 = /天下|全国|全球|各道|诸道|诸镇|多国|各国|跨国|跨省|跨州|丝路|域外|境外|国际|海外|星系|全大陆|跨区/;
 
-/** 判断某组织的覆盖范围是否纯粹局限在主角所在主城/本地 */
 function 组织限于本地(覆盖范围: string, 主角所在: string): boolean {
-  const 范围 = String(覆盖范围 ?? '').trim();
-  if (!范围) return true;
-  if (跨区覆盖词.test(范围)) return false;
-  if (属于本地({ 地点: 范围 }, 主角所在)) return true;
-  const 主城 = String(主角所在 ?? '').trim().split(/[/／·・]/)[0]?.trim() ?? '';
-  if (主城.length < 2) return false;
-  const 短名 = 主城.length >= 3 && /[城市府镇村区]$/.test(主城) ? 主城.slice(0, -1) : 主城;
-  return 范围.includes(主城) || (短名.length >= 2 && 范围.includes(短名));
+  const scope = String(覆盖范围 ?? '').trim();
+  if (!scope) return true;
+  if (跨区覆盖词.test(scope)) return false;
+  if (属于本地({ 地点: scope }, 主角所在)) return true;
+  const city = String(主角所在 ?? '').trim().split(/[/／·・]/)[0]?.trim() ?? '';
+  if (city.length < 2) return false;
+  const short = city.length >= 3 && /[城市府镇村区]$/.test(city) ? city.slice(0, -1) : city;
+  return scope.includes(city) || (short.length >= 2 && scope.includes(short));
 }
 
-/**
- * 视野偏窄自检(纯函数): 仅在世界书足够厚(>=1200字)且已有组织 3~9 个时检查是否所有档案都挤在主角脚下。
- * 对校园/日常/无设定卡保持克制: 既不触发于轻量世界书, 触发时也明确允许“设定本就限于小圈子则维持现状、切勿超纲硬编”。
- */
 export function 诊断视野偏窄(world: WorldData, worldbook: string, 启用形势: boolean): string {
   if (String(worldbook ?? '').trim().length < 1200) return '';
-  const 主角所在 = String(world.世界?.主角所在 ?? '').trim();
-  if (!主角所在) return '';
-  const 组织列表 = Object.values(world.组织 ?? {});
-  const 总组织数 = 组织列表.length;
-  if (总组织数 <= 2 || 总组织数 >= 10) return '';
-  const 纯本地组织数 = 组织列表.filter(f => 组织限于本地(f?.覆盖范围 ?? '', 主角所在)).length;
-  const 外部组织数 = 总组织数 - 纯本地组织数;
-  const 外部地区数 = Object.keys(world.地区 ?? {}).filter(名 => !属于本地({ 地点: 名 }, 主角所在)).length;
-  const 形势数 = Object.keys(world.形势 ?? {}).length;
-  const 暗线数 = (world.暗线 ?? []).length;
-  const 本地组织扎堆 = 纯本地组织数 >= Math.ceil(总组织数 / 2) && 外部组织数 < 3;
-  const 外部骨架单薄 = 外部地区数 <= 2 && ((启用形势 && 形势数 <= 2) || 暗线数 <= 1);
-  if (!本地组织扎堆 && !外部骨架单薄) return '';
-  return `\n【格局补全】当前档案视野偏窄（现有 ${总组织数} 个组织中 ${纯本地组织数} 个局限于主角所在区域、跨区或外部组织仅 ${外部组织数} 个；外部地区 ${外部地区数} 个${启用形势 ? `，形势 ${形势数} 条` : ''}，暗线 ${暗线数} 条）。请结合【世界书/设定】与当前已展开的舞台尺度核查：若设定中存在尚未入档、或随新舞台升维理应登场的更高层级独立组织、宏观地区、时代形势或跨区暗流（如顶层中枢、外部强权、行业巨头、跨国/跨域机构等），请趁本轮补录 3~5 个核心条目（补齐漏建或升维格局不受同日短时定力限制；同城过细的基层下属署所不必再增）；若活跃事件全挤在本地且未超额度，可顺手立项 1 件远方或高层独立公共事态。若本世界设定本身仅限于校园、单城日常或单一生活圈且并无更广的外部阵营，则如实维持当前体量，切勿超纲硬编。`;
+  const loc = String(world.世界?.主角所在 ?? '').trim();
+  const list = Object.values(world.组织 ?? {});
+  const total = list.length;
+  if (!loc || total <= 2 || total >= 10) return '';
+  const localOrg = list.filter(f => 组织限于本地(f?.覆盖范围 ?? '', loc)).length;
+  const extOrg = total - localOrg;
+  const extReg = Object.keys(world.地区 ?? {}).filter(n => !属于本地({ 地点: n }, loc)).length;
+  const trendCnt = Object.keys(world.形势 ?? {}).length;
+  const seedCnt = (world.暗线 ?? []).length;
+  if (!(localOrg >= Math.ceil(total / 2) && extOrg < 3) && !(extReg <= 2 && ((启用形势 && trendCnt <= 2) || seedCnt <= 1))) return '';
+  return `\n【格局补全】当前档案视野偏窄（现有 ${total} 个组织中 ${localOrg} 个局限于主角所在区域、跨区或外部组织仅 ${extOrg} 个；外部地区 ${extReg} 个${启用形势 ? `，形势 ${trendCnt} 条` : ''}，暗线 ${seedCnt} 条）。请结合【世界书/设定】与当前已展开的舞台尺度核查：若设定中存在尚未入档、或随新舞台升维理应登场的更高层级独立组织、宏观地区、时代形势或跨区暗流（如顶层中枢、外部强权、行业巨头、跨国/跨域机构等），请趁本轮补录 3~5 个核心条目（补齐漏建或升维格局不受同日短时定力限制；同城过细的基层下属署所不必再增）；若活跃事件全挤在本地且未超额度，可顺手立项 1 件远方或高层独立公共事态。若本世界设定本身仅限于校园、单城日常或单一生活圈且并无更广的外部阵营，则如实维持当前体量，切勿超纲硬编。`;
 }
 
-/** 通用档案滞后诊断(纯函数): 不依赖是否刚结案重大事件；跨日 >= 7 天或地区/组织「更新于」落后当前世界时间 >= 21 天时点名提醒刷新 */
 export function 诊断档案滞后(world: WorldData, 跨日数: number): string {
-  const 今日期 = 解析日期(world.世界?.时间)?.天 ?? null;
-  const 滞后天数 = (更新于?: string): number | null => {
-    if (今日期 == null) return null;
-    const t = 解析日期(更新于)?.天;
-    if (t == null) return null;
-    return Math.round((今日期 - t) / 86400000);
-  };
-  const 地区项 = Object.entries(world.地区 ?? {});
-  const 组织项 = Object.entries(world.组织 ?? {});
-  const 重度滞后地区 = 地区项.filter(([, r]) => { const d = 滞后天数(r?.更新于); return d != null && d >= 21; }).map(([名]) => 名);
-  const 重度滞后组织 = 组织项.filter(([, f]) => { const d = 滞后天数(f?.更新于); return d != null && d >= 21; }).map(([名]) => 名);
-  const 有重度滞后 = 重度滞后地区.length > 0 || 重度滞后组织.length > 0;
-  if (!有重度滞后 && 跨日数 < 7) return '';
-  const 滞后地区 = 重度滞后地区.length > 0
-    ? 重度滞后地区
-    : (今日期 != null
-      ? 地区项.filter(([, r]) => { const d = 滞后天数(r?.更新于); return d != null && d > 0; }).map(([名]) => 名)
-      : 地区项.map(([名]) => 名));
-  const 滞后组织 = 重度滞后组织.length > 0
-    ? 重度滞后组织
-    : (今日期 != null
-      ? 组织项.filter(([, f]) => { const d = 滞后天数(f?.更新于); return d != null && d > 0; }).map(([名]) => 名)
-      : 组织项.map(([名]) => 名));
-  const 清单 = [
-    ...(滞后地区.length > 0 ? [`地区（${滞后地区.slice(0, 4).join('、')}）`] : []),
-    ...(滞后组织.length > 0 ? [`组织（${滞后组织.slice(0, 4).join('、')}）`] : []),
+  const now = 解析日期(world.世界?.时间)?.天 ?? null;
+  const lagDays = (u?: string) => { if (now == null) return null; const t = 解析日期(u)?.天; return t == null ? null : Math.round((now - t) / 86400000); };
+  const pick = (entries: [string, { 更新于?: string } | undefined][], minDays: number) =>
+    entries.filter(([, v]) => { const d = lagDays(v?.更新于); return d != null && d >= minDays; }).map(([n]) => n);
+  const rEntries = Object.entries(world.地区 ?? {});
+  const fEntries = Object.entries(world.组织 ?? {});
+  const heavyR = pick(rEntries, 21);
+  const heavyF = pick(fEntries, 21);
+  const hasHeavy = heavyR.length > 0 || heavyF.length > 0;
+  if (!hasHeavy && 跨日数 < 7) return '';
+  const staleR = heavyR.length ? heavyR : (now != null ? pick(rEntries, 1) : rEntries.map(([n]) => n));
+  const staleF = heavyF.length ? heavyF : (now != null ? pick(fEntries, 1) : fEntries.map(([n]) => n));
+  const list = [
+    ...(staleR.length ? [`地区（${staleR.slice(0, 4).join('、')}）`] : []),
+    ...(staleF.length ? [`组织（${staleF.slice(0, 4).join('、')}）`] : []),
   ];
-  if (清单.length === 0) return '';
-  const 触发因 = 有重度滞后 ? '部分档案已长期滞后于当前世界时间' : `本轮跨越 ${跨日数} 世界日`;
-  return `${触发因}，请顺手核查并刷新久未更新的${清单.join('与')}，将其局势、动向与世界氛围更新为当前阶段性面貌（确无实质变化的条目可维持原样）。`;
+  if (!list.length) return '';
+  const cause = hasHeavy ? '部分档案已长期滞后于当前世界时间' : `本轮跨越 ${跨日数} 世界日`;
+  return `${cause}，请顺手核查并刷新久未更新的${list.join('与')}，将其局势、动向与世界氛围更新为当前阶段性面貌（确无实质变化的条目可维持原样）。`;
 }
 
-/** 跨日巡检(纯函数): 仅在真跨日时注入，实测本地事件扎堆、形势分布失衡、档案滞后、宏观新陈代谢与非主角生态平衡 */
 export function 构建跨日巡检(
   world: WorldData,
   跨日数 = 1,
   选项: { 启用形势?: boolean; 启用指标?: boolean; 启用日程?: boolean } = {},
 ): string {
-  const 主角所在 = String(world.世界?.主角所在 ?? '').trim();
-  const 活跃 = world.事件 ?? [];
-  const 本地事件数 = 主角所在 ? 活跃.filter(ev => 属于本地(ev, 主角所在)).length : 0;
-  const 扎堆提醒 = 活跃.length >= 2 && 本地事件数 >= Math.ceil(活跃.length * 0.7)
-    ? `当前 ${活跃.length} 件进行中事态中有 ${本地事件数} 件集中在主角所在区域，明显向本地倾斜；严禁把外部世界写成主角个人动态的回声板，请优先推动与主角当前行动无直接因果的远方地区或平行组织独立事态。`
+  const loc = String(world.世界?.主角所在 ?? '').trim();
+  const active = world.事件 ?? [];
+  const localCnt = loc ? active.filter(ev => 属于本地(ev, loc)).length : 0;
+  const 扎堆提醒 = active.length >= 2 && localCnt >= Math.ceil(active.length * 0.7)
+    ? `当前 ${active.length} 件进行中事态中有 ${localCnt} 件集中在主角所在区域，明显向本地倾斜；严禁把外部世界写成主角个人动态的回声板，请优先推动与主角当前行动无直接因果的远方地区或平行组织独立事态。`
     : '严禁把外部世界写成主角个人动态的回声板，跨日时应优先保持远方地区与平行组织的独立运转。';
-  // 形势分布均衡自检：利用 事件.关联形势 识别是否多条事件扎堆在同一条形势、而其他形势长期空白
-  const 形势名们 = Object.keys(world.形势 ?? {});
+  const trendNames = Object.keys(world.形势 ?? {});
   let 形势提醒 = '';
-  if (形势名们.length >= 2 && 活跃.length >= 2) {
-    const 计数 = new Map<string, number>(形势名们.map(n => [n, 0]));
-    for (const ev of 活跃) {
-      const 关 = String(ev.关联形势 ?? '').trim();
-      if (关 && 计数.has(关)) 计数.set(关, (计数.get(关) ?? 0) + 1);
+  if (trendNames.length >= 2 && active.length >= 2) {
+    const cnt = new Map<string, number>(trendNames.map(n => [n, 0]));
+    for (const ev of active) {
+      const k = String(ev.关联形势 ?? '').trim();
+      if (k && cnt.has(k)) cnt.set(k, (cnt.get(k) ?? 0) + 1);
     }
-    const 扎堆形势 = [...计数.entries()].filter(([, c]) => c >= 2).map(([n]) => n);
-    const 空缺形势 = [...计数.entries()].filter(([, c]) => c === 0).map(([n]) => n);
-    if (扎堆形势.length > 0 && 空缺形势.length > 0) {
-      形势提醒 = `活跃事态过度集中在形势「${扎堆形势.join('、')}」，而「${空缺形势.slice(0, 3).join('、')}」尚无进行中事态；严禁再为已扎堆形势拆分子事件，优先推进空缺形势。`;
+    const crowded = [...cnt.entries()].filter(([, c]) => c >= 2).map(([n]) => n);
+    const empty = [...cnt.entries()].filter(([, c]) => c === 0).map(([n]) => n);
+    if (crowded.length && empty.length) {
+      形势提醒 = `活跃事态过度集中在形势「${crowded.join('、')}」，而「${empty.slice(0, 3).join('、')}」尚无进行中事态；严禁再为已扎堆形势拆分子事件，优先推进空缺形势。`;
     }
   }
-  // 暗线触发条件巡检：提醒检视已设触发条件的暗线是否接近成熟
-  const 带触发暗线 = (world.暗线 ?? []).filter(s => String(s.触发条件 ?? '').trim()).map(s => s.标题);
-  const 暗线提醒 = 带触发暗线.length > 0
-    ? `并核查带触发条件的暗线（${带触发暗线.slice(0, 3).join('、')}）是否已满足升温或爆发条件。`
-    : '';
-  // 过期单日快照巡检：地区局势或组织动向若留着「休沐/今日/明日/五更/刚过」等单日瞬间词且更新时间早于今日，提醒清洗
-  const 单日瞬时词 = /今日|今早|明日|五更|休沐|晚间|午后|刚过|今晨|今晚/;
-  const 过期地区 = Object.entries(world.地区 ?? {})
-    .filter(([, r]) => 单日瞬时词.test(String(r?.局势 ?? '')) && (!r?.更新于 || r.更新于 !== world.世界.时间))
-    .map(([名]) => 名);
-  const 过期组织 = Object.entries(world.组织 ?? {})
-    .filter(([, f]) => 单日瞬时词.test(String(f?.动向 ?? '')) && (!f?.更新于 || f.更新于 !== world.世界.时间))
-    .map(([名]) => 名);
-  const 过期项 = [
-    ...(过期地区.length > 0 ? [`地区局势（${过期地区.slice(0, 3).join('、')}）`] : []),
-    ...(过期组织.length > 0 ? [`组织动向（${过期组织.slice(0, 3).join('、')}）`] : []),
-  ];
-  const 快照清洗 = 过期项.length > 0
-    ? `另请顺手清理含过期单日时令表述的${过期项.join('与')}，改写为跨日阶段性面貌。`
-    : '';
+  const trigSeeds = (world.暗线 ?? []).filter(s => String(s.触发条件 ?? '').trim()).map(s => s.标题);
+  const 暗线提醒 = trigSeeds.length ? `并核查带触发条件的暗线（${trigSeeds.slice(0, 3).join('、')}）是否已满足升温或爆发条件。` : '';
+  const instantRe = /今日|今早|明日|五更|休沐|晚间|午后|刚过|今晨|今晚/;
+  const staleSnap = <T extends { 更新于?: string }>(m: Record<string, T> | undefined, get: (v: T) => string | undefined) =>
+    Object.entries(m ?? {}).filter(([, v]) => instantRe.test(String(get(v) ?? '')) && (!v?.更新于 || v.更新于 !== world.世界.时间)).map(([n]) => n);
+  const expR = staleSnap(world.地区, r => r?.局势);
+  const expF = staleSnap(world.组织, f => f?.动向);
+  const expItems = [...(expR.length ? [`地区局势（${expR.slice(0, 3).join('、')}）`] : []), ...(expF.length ? [`组织动向（${expF.slice(0, 3).join('、')}）`] : [])];
+  const 快照清洗 = expItems.length ? `另请顺手清理含过期单日时令表述的${expItems.join('与')}，改写为跨日阶段性面貌。` : '';
   const 滞后保鲜 = 诊断档案滞后(world, 跨日数);
-  // 宏观新陈代谢提醒：大跨度（>=14天）或存在「临近」暗线时驱动形势、指标、暗线与周期日程代谢更新
-  const 临近暗线 = (world.暗线 ?? []).filter(s => s.成熟度 === '临近').map(s => s.标题);
-  const 大跨度 = 跨日数 >= 14;
-  const 代谢项: string[] = [];
-  if (大跨度) {
-    if (选项.启用形势 !== false) 代谢项.push('已过时的形势标“状态”:“已平息”归档腾位，并按新阶段补入新形势');
-    if (选项.启用指标 !== false) 代谢项.push('长期停滞的指标按当前季节或格局刷新数值，过时阶段指标标“状态”:“已停用”');
+  const nearSeeds = (world.暗线 ?? []).filter(s => s.成熟度 === '临近').map(s => s.标题);
+  const metaItems: string[] = [];
+  if (跨日数 >= 14) {
+    if (选项.启用形势 !== false) metaItems.push('已过时的形势标“状态”:“已平息”归档腾位，并按新阶段补入新形势');
+    if (选项.启用指标 !== false) metaItems.push('长期停滞的指标按当前季节或格局刷新数值，过时阶段指标标“状态”:“已停用”');
     if (选项.启用日程 !== false) {
-      const 有周期日程 = (world.日程 ?? []).some(o => String(o.周期 ?? '').trim() && !/^(?:一次性|单次|一次|仅一次|仅此一次|非周期|不重复|无)$/.test(String(o.周期 ?? '').trim()));
-      const 有顺延备注 = (world.维护备注 ?? []).some(n => n.includes('顺延') && n.includes('旧月份/旧季节词'));
-      if (有周期日程 || 有顺延备注) 代谢项.push('被自动顺延的周期日程若名称或概况含过时月份/季节词，请同步刷新为通用周期描述或结清');
+      const hasCycle = (world.日程 ?? []).some(o => String(o.周期 ?? '').trim() && !/^(?:一次性|单次|一次|仅一次|仅此一次|非周期|不重复|无)$/.test(String(o.周期 ?? '').trim()));
+      const hasDefer = (world.维护备注 ?? []).some(n => n.includes('顺延') && n.includes('旧月份/旧季节词'));
+      if (hasCycle || hasDefer) metaItems.push('被自动顺延的周期日程若名称或概况含过时月份/季节词，请同步刷新为通用周期描述或结清');
     }
   }
-  if (临近暗线.length > 0) {
-    代谢项.push(`处于“临近”的暗线（${临近暗线.slice(0, 3).join('、')}）应果断兑现为“已发生”并立项事件，或因时过境迁标“已失效”退场，避免长期占坑`);
-  }
-  const 代谢提醒 = 代谢项.length > 0 ? `【宏观代谢】${代谢项.join('；')}。` : '';
+  if (nearSeeds.length) metaItems.push(`处于“临近”的暗线（${nearSeeds.slice(0, 3).join('、')}）应果断兑现为“已发生”并立项事件，或因时过境迁标“已失效”退场，避免长期占坑`);
+  const 代谢提醒 = metaItems.length ? `【宏观代谢】${metaItems.join('；')}。` : '';
   return `\n【跨日巡检】本轮已跨过世界日，外部世界不会随主角停留在单一场景而整体冻结。${扎堆提醒}${形势提醒}${快照清洗}${滞后保鲜}${代谢提醒}请在维护到期旧事之外，主动巡检顶层/外部组织、既有暗线、形势及【世界书/设定】远方条目，并检视当前舞台尺度是否已实质升维：严禁把已有事件的细碎执行动作（如拨款、发文、核账、部署）另开成第二条重复事件，同一因果链的后续必须写回原事件 id；若有已积蓄动因的独立线索（尤其是主角主线与本地之外的远方、高层或另一领域），优先让 1 条沉寂暗线升温/兑现或推进 1 条独立外部事态；若世界书存在未入档外部实体，或跨日/新舞台已展开更高层级格局，主动按世界观常识吸纳匹配新尺度的更高层级独立组织与宏观地区（淡出主流的早年基层条目保持平稳即可，校园或单城日常卡按自身生活圈尺度巡检，切勿超纲硬编）。${暗线提醒}`;
 }
 
 export interface TickInput {
-  world: WorldData;
-  reply: string;
-  replyCount: number;
-  context: string;
-  timeJump: string | null;
-  时间约束: string;
-  跨日: 跨日判定;
-  worldbook: string;
-  memory?: string;
-  recallContext?: string;
-  工作事件?: readonly string[];
-  运转?: Partial<Settings['运转']>;
-  playerName: string | null;
-  playerDesc: string;
-  预填充?: boolean;
-  世界形势?: boolean;
-  世界日程: boolean;
-  世界指标: boolean;
-  世界密度: 运转密度;
-  /** 本轮到期判定(v2.9.3, 事件键 → 结果): 只附在工作集里对应事件上, 只读 */
-  到期判定?: Readonly<Record<string, 判定结果>>;
-  /** 彼方幕后人物公域切片(只读·条件段): 空串/省略时整段不出现, 零 token 侵入 */
-  彼方人物动向?: string;
-  /** 自定义补充规则(条件段): 留空时不出现, 保持默认提示词基线不变 */
-  自定义提示词?: string;
+  world: WorldData; reply: string; replyCount: number; context: string;
+  timeJump: string | null; 时间约束: string; 跨日: 跨日判定;
+  worldbook: string; memory?: string; recallContext?: string;
+  工作事件?: readonly string[]; 运转?: Partial<Settings['运转']>;
+  playerName: string | null; playerDesc: string; 预填充?: boolean;
+  世界形势?: boolean; 世界日程: boolean; 世界指标: boolean; 世界密度: 运转密度;
+  到期判定?: Readonly<Record<string, 判定结果>>; 彼方人物动向?: string; 自定义提示词?: string;
 }
 
 export function buildTickMessages(input: TickInput): { role: 'system' | 'user' | 'assistant'; content: string }[] {
   const world = input.world;
   const policy = 取运转策略({ 世界密度: input.世界密度, ...input.运转 });
   const work = input.工作事件 ? new Set(input.工作事件) : null;
-  const currentEvents = world.事件.filter(event => !work || work.has(event.id || event.标题)).map(({ 演变: history, 判定: _判定, ...event }) => ({
-    // 判定 是脚本记账字段(含到期点), 不原样给模型; 只给本轮的结果词, 见下面的 到期判定
-    ...event,
-    // 只给最近 2 步：够 AI 校准背景方向，又不至于让它复读整条流水（v1.9 去掉全量流水的成本理由仍然成立）
-    ...(history?.length ? { 最近演变: history.slice(-2).map(step => `${step.时间} ${step.变化}`) } : {}),
-    ...(input.到期判定?.[event.id || event.标题] ? { 到期判定: input.到期判定[event.id || event.标题] } : {}),
+  const currentEvents = world.事件.filter(ev => !work || work.has(ev.id || ev.标题)).map(({ 演变: history, 判定: _判定, ...ev }) => ({
+    ...ev,
+    ...(history?.length ? { 最近演变: history.slice(-2).map(s => `${s.时间} ${s.变化}`) } : {}),
+    ...(input.到期判定?.[ev.id || ev.标题] ? { 到期判定: input.到期判定[ev.id || ev.标题] } : {}),
   }));
-  // 节奏事实(v2.9.3): 只是事实, 首次建档(没有上次)时整行不出
   const 节奏 = 节奏事实文本(world);
   const jump = !!input.跨日 && input.跨日 !== '首次' && input.跨日.最多 > 0;
   const 启用形势 = (input.世界形势 ?? input.运转?.世界形势) !== false;
-  const state = { 世界: world.世界, 地区: world.地区, ...(启用形势 ? { 形势: world.形势 } : {}), 暗线: world.暗线,
+  const state = {
+    世界: world.世界, 地区: world.地区, ...(启用形势 ? { 形势: world.形势 } : {}), 暗线: world.暗线,
     ...(input.世界日程 ? { 日程: world.日程 } : {}), ...(input.世界指标 ? { 指标: world.指标 } : {}),
-    事件: currentEvents, 组织: world.组织 };
-  const system = SYSTEM_PROMPT;
-  // 彼方公域切片(条件段): 仅在有内容时出现, 缺省时请求体与冻结基线逐字节一致
+    事件: currentEvents, 组织: world.组织,
+  };
   const 彼方文本 = String(input.彼方人物动向 ?? '').trim();
   const 彼方段 = 彼方文本
     ? `
@@ -367,7 +279,6 @@ ${彼方文本}
     : '';
   const 自定义文本 = String(input.自定义提示词 ?? input.运转?.自定义提示词 ?? '').trim();
   const 自定义段 = 自定义文本 ? `\n\n【补充世界观与运转规则】\n${自定义文本}` : '';
-  // 只读清单裁剪用(v2.9.6): 本轮模型看得见的文本
   const 提及 = [input.reply, input.context, input.worldbook, input.memory ?? '', input.recallContext ?? '', 彼方文本].join('\n');
   const 首次破冰 = input.跨日 === '首次'
     ? '\n【首次建档指引】当前世界尚无档案，请深入阅读【世界书/设定】的时代背景、制度规则与社会矛盾，不要只盯着当前房间里的人物，也不要只建“维持秩序/正常运转”的静态背景板：档案体量须与世界书边界同宽——若设定呈现宏观多方大世界（如朝堂政权、多国/边疆、多阵营、宗门大陆、星际或跨区大行业），应兼顾宏观格局与贴近主角所在地区/时代生活圈的中近景舞台，一步提取 6~10 个独立于主角之外、各有明确诉求或利益张力的外部组织（半数以上应落在顶层中枢、核心派系、边镇或外部强权，主角所在城市的基层衙门/下属署所合并留 1~2 个代表即可，严禁用三四个同城小机构霸榜），同步建立 4~7 个跨层地区、3~5 条形势、近期日程（优先含近数日至数周内的公共节点）、指标及 2~4 条暗线；开局立项 1~2 件正在酝酿或进行中的独立公共事态时，至少 1 件应取自顶层中枢或远方宏观矛盾。若设定本身是校园、单城日常或未写具体组织的轻量世界，则按该生活圈真实层级轻建 3~5 个独立外部团体、1~3 个片区、1~2 条形势与暗线及 1~2 件贴合题材的公共事态，绝不超纲硬编。严禁拿例行检修、设施维保、巡查通告充数，不要因为开场戏在主角室内就把外部世界建成一片静止空白。'
@@ -378,9 +289,7 @@ ${彼方文本}
   const 舞台补齐 = input.跨日 !== '首次' && world.事件.length > 0 && Object.keys(world.组织 ?? {}).length <= 2
     ? '\n【舞台补齐】当前活跃组织偏少（仅2个以内），外部舞台偏薄、难以自发产生多方互动。即使本轮世界时间跨度很短、不强求立刻新增事件，也请顺手结合【世界书/设定】、时代与地区格局或当前事件/形势，补齐 2~3 个贴合本世界社会结构的独立外部组织（如官方或地方机构、商会/行会/宗门、平台/厂商、学府、帮派或竞争对手，严禁把主角身边小圈子建为组织）；若现有暗线与日程都在数月之后，也可顺手补 1 条近期可发酵的中短期暗线或近期公共日程，为后续跨日演化蓄水。'
     : '';
-  const 格局补全 = input.跨日 !== '首次' && !空盘排查 && !舞台补齐
-    ? 诊断视野偏窄(world, input.worldbook, 启用形势)
-    : '';
+  const 格局补全 = input.跨日 !== '首次' && !空盘排查 && !舞台补齐 ? 诊断视野偏窄(world, input.worldbook, 启用形势) : '';
   const 跨日数 = typeof input.跨日 === 'object' && input.跨日 ? Math.max(input.跨日.最少, input.跨日.最多) : 0;
   const 跨日巡检 = jump ? 构建跨日巡检(world, 跨日数, { 启用形势, 启用指标: input.世界指标, 启用日程: input.世界日程 }) : '';
   const 当前所在 = String(world.世界?.主角所在 ?? '').trim();
@@ -392,19 +301,16 @@ ${彼方文本}
   const 活度与保鲜提醒 = !空盘排查 && !跨日巡检 && (单线冷场 || !!滞后提醒)
     ? `\n【世界活度与档案保鲜】${滞后提醒}${单线冷场 ? '当前活跃事件仅余 1 条且暗线为空：切勿把这唯一事件写成主角现场戏的逐分钟复读；请结合外部组织、既有形势与世界书补蓄 1~2 条独立暗线，并在条件具备时让远方或另一领域的独立公共事态浮出水面。' : ''}`
     : '';
-  // 当 AM 记忆正文为空（如被排除名单跳过）且 recallContext 是冗长编码 JSON 时，避免无意义倾倒几十条编码占 token
-  const 有效回忆上下文 = (() => {
-    const raw = String(input.recallContext ?? '').trim();
-    if (!raw) return '(无)';
-    if (!String(input.memory ?? '').trim() && raw.length > 200 && raw.startsWith('[')) {
-      return '(无对应记忆正文，已省略冗余编码清单)';
-    }
-    return raw;
-  })();
+  const rawRecall = String(input.recallContext ?? '').trim();
+  const 有效回忆上下文 = !rawRecall ? '(无)' : (!String(input.memory ?? '').trim() && rawRecall.length > 200 && rawRecall.startsWith('[') ? '(无对应记忆正文，已省略冗余编码清单)' : rawRecall);
+  const 终止归档段 =
+    只读归档段((world.已失效暗线 ?? []).map(s => s.标题), 提及, '已终止的暗线(只读)', '已发生或已失效，不要再以同一标题新增或维护它们。')
+    + 只读归档段((world.已解体组织 ?? []).map(i => i.名称), 提及, '已解体的组织(只读)', '已破产、解散或覆灭，不要再以同一名称新增或维护它们。')
+    + 只读归档段((world.已平息形势 ?? []).map(i => i.名称), 提及, '已平息的形势(只读)', '已彻底平息或终结，不要再以同一名称新增或维护它们。');
   const payload = `【世界当前状态】只读底稿；事件只给本次工作集，未提供条目由外部保留。
 ${JSON.stringify(state)}
 
-【已经了结的事(只读)】${world.已结束?.length ? 了结只读文本(world, 提及) : '(无)'} 仅供你避免把同一件事重开一遍; 不要维护它们, 不要在输出里出现, 也不要把它们带回。${终止暗线文本(world, 提及)}${解体组织文本(world, 提及)}${平息形势文本(world, 提及)}
+【已经了结的事(只读)】${world.已结束?.length ? 了结只读文本(world, 提及) : '(无)'} 仅供你避免把同一件事重开一遍; 不要维护它们, 不要在输出里出现, 也不要把它们带回。${终止归档段}
 
 【层开关】日程：${input.世界日程 ? '开' : '关，保留旧记录但不维护'}；世界指标：${input.世界指标 ? '开' : '关，保留旧记录但不维护'}${启用形势 ? '' : '；形势：关，保留旧记录但不维护'}。
 【运转密度】${policy.提示} 普通新增上限${policy.每轮新增}件；本轮${jump ? `有依据跨日，新增上限${policy.大跳新增}件` : `未启用大跳额度，新增上限${policy.每轮新增}件`}；进行中准入参考${policy.进行中上限}条。旧档超过参考仍完整保留，不强迫收尾。重点跟进目标${policy.重点跟进}条。${节奏 ? `
@@ -435,7 +341,7 @@ ${input.playerDesc || '(无)'}${彼方段}${自定义段}
 
 输出“烟火增量-v2” JSON，只返回有实质变化的条目。`;
   return [
-    { role: 'system', content: system },
+    { role: 'system', content: SYSTEM_PROMPT },
     { role: 'user', content: payload },
   ];
 }

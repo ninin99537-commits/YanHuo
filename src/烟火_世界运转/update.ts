@@ -3,7 +3,7 @@ import { chatCompletion, maskBaseUrl } from './api';
 import { buildTickMessages } from './prompts';
 import { getFreshSettings, getSettings } from './settings';
 import { useDebugStore, useDiffStore, useStateStore, useUpdatingStore } from './state';
-import { 世界状态存档, 绑定楼层, 归属仍有效, type 楼层归属 } from './保存世界状态';
+import { 世界状态存档, 绑定楼层, 归属仍有效, 诊断归属失效, type 楼层归属 } from './保存世界状态';
 import { getActiveWorldbookBundle } from './worldbook-read';
 import { useHost } from './host';
 import { syncWorldbookEntry } from './inject';
@@ -101,9 +101,10 @@ export async function updateWorld(force = false): Promise<推进结果> {
   let stage = '读取';
   let committed = false;
   const check = () => {
-    if (signal.aborted || generation !== run || !origin || !归属仍有效(origin) || inputOrigins.some(i => !归属仍有效(i))) {
-      throw 失效错误('本轮已取消或输入所属聊天、分支、正文、世界修订发生变化');
-    }
+    if (signal.aborted || generation !== run) throw 失效错误('本轮推进已被中断（手动中断、删楼或切换分支）');
+    if (!origin) throw 失效错误('本轮锚点楼层未绑定');
+    const why = 诊断归属失效(origin) ?? inputOrigins.map(诊断归属失效).find(Boolean);
+    if (why) throw 失效错误(`本轮已取消：${why}`);
     const cur = getFreshSettings();
     if (!cur.启用运转 || (!force && !cur.运转.自动更新)) throw 失效错误('世界推进已停用，本次结果不提交');
   };

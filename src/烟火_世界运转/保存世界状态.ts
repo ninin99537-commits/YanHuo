@@ -126,18 +126,28 @@ const 当前分支 = (f: number): number => useHost().chat.currentSwipe?.(f) ?? 
 const 分支键 = (f: number): string => `${f}:${当前分支(f)}`;
 const 元数据字段 = (m: ChatMeta) => ({ 清空层: m.清空层, 清空截止: m.清空截止 ?? null, 修订: m.修订 ?? 0, 世代: m.世代 ?? 0, ...(m.传讯速度 ? { 传讯速度: m.传讯速度 } : {}) });
 
-export interface 楼层归属 { 聊天: string | null; 楼层: number; 分支: number; 正文: string; 修订: number; 世代: number; }
+export interface 楼层归属 { 聊天: string | null; 楼层: number; 分支: number; 修订: number; 世代: number; }
 export function 绑定楼层(floor: number): 楼层归属 {
   const host = useHost(), msg = host.chat.messages(floor)[0];
   if (!msg) throw Error(`楼层 #${floor} 不存在`);
   const m = loadMeta(true);
-  return { 聊天: host.chat.currentChatId?.() ?? null, 楼层: floor, 分支: 当前分支(floor), 正文: msg.message, 修订: m.修订 ?? 0, 世代: m.世代 ?? 0 };
+  return { 聊天: host.chat.currentChatId?.() ?? null, 楼层: floor, 分支: 当前分支(floor), 修订: m.修订 ?? 0, 世代: m.世代 ?? 0 };
 }
-export function 归属仍有效(o: 楼层归属): boolean {
+export function 诊断归属失效(o: 楼层归属): string | null {
   try {
     const h = useHost(), m = loadMeta(true);
-    return (h.chat.currentChatId?.() ?? null) === o.聊天 && 当前分支(o.楼层) === o.分支 && h.chat.messages(o.楼层)[0]?.message === o.正文 && (m.修订 ?? 0) === o.修订 && (m.世代 ?? 0) === o.世代;
-  } catch { return false; }
+    if ((h.chat.currentChatId?.() ?? null) !== o.聊天) return '聊天已切换';
+    if (!h.chat.messages(o.楼层)[0]) return `楼层 #${o.楼层} 已不存在`;
+    if (当前分支(o.楼层) !== o.分支) return `楼层 #${o.楼层} 分支(swipe)已切换`;
+    if ((m.世代 ?? 0) !== o.世代) return '世界已清空(世代变化)';
+    if ((m.修订 ?? 0) !== o.修订) return `世界状态修订号变化(${o.修订}→${m.修订 ?? 0}，可能手动修改过或重复启用了烟火脚本)`;
+    return null;
+  } catch (e) {
+    return `读取楼层 #${o.楼层} 归属失败(${e instanceof Error ? e.message : String(e)})`;
+  }
+}
+export function 归属仍有效(o: 楼层归属): boolean {
+  return 诊断归属失效(o) === null;
 }
 
 function 已接受快照(s: any, m: ChatMeta, k: string): any | null {

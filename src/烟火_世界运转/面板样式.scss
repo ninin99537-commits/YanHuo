@@ -361,6 +361,7 @@ $ease: cubic-bezier(0.22, 1, 0.36, 1);
   .yh-field { min-width: 0; }
   .yh-field-label { font-size: $fs-xs; color: var(--yh-ink-dim); }
   .yh-field-hint { @include faint($fs-2xs); }
+  .yh-field-hint.is-err { color: var(--yh-seal); }
   .yh-test-result {
     padding: 8px 10px; border-radius: $r-sm; border: 1px solid var(--yh-line-strong); background: var(--yh-field);
     font-size: $fs-2xs; line-height: $lh-normal; word-break: break-word;

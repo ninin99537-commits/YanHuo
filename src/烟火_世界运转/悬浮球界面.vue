@@ -550,7 +550,7 @@ const 世界档案段 = computed(() => [
 <label class="yh-field"><span class="yh-field-label">世界书排除条目（每行一条）</span><textarea v-model="worldbookExcludeText" class="yh-input yh-textarea" rows="3" placeholder="标题里含这些字就排除，如&#10;[mvu_update]"></textarea></label>
 <div class="yh-field-pair">
 <label class="yh-field"><span class="yh-field-label">楼层标签过滤·模式</span><select v-model="settings.标签.模式" class="yh-input yh-select"><option value="排除">排除——删掉这些标签里的内容</option><option value="只读">只读——只读这些标签里的内容</option></select></label>
-<label class="yh-field"><span class="yh-field-label">标签 / 正则列表（每行一条）</span><textarea v-model="tagListText" class="yh-input yh-textarea" rows="3" placeholder="标签名或 /正则/标志，如&#10;thinking&#10;aftertalk&#10;/【系统】[\s\S]*?【\/系统】/g"></textarea><span class="yh-field-hint">支持直接写标签名，或写 /正则/标志（只读模式优先取括号捕获组）；可混写</span><span v-if="tagRegexErrors.length" class="yh-field-hint" style="color: var(--yh-seal)">正则语法无效（将跳过）：{{ tagRegexErrors.map(e => `${e.raw}（${e.error}）`).join('；') }}</span></label>
+<label class="yh-field"><span class="yh-field-label">标签 / 正则列表（每行一条）</span><textarea v-model="tagListText" class="yh-input yh-textarea" rows="3" placeholder="标签名或 /正则/标志，如&#10;thinking&#10;aftertalk&#10;/【系统】[\s\S]*?【\/系统】/g"></textarea><span class="yh-field-hint">支持直接写标签名，或写 /正则/标志（只读模式优先取括号捕获组）；可混写</span><span v-if="tagRegexErrors.length" class="yh-field-hint is-err">正则语法无效（将跳过）：{{ tagRegexErrors.map(e => `${e.raw}（${e.error}）`).join('；') }}</span></label>
 </div>
 </div>
 </div>

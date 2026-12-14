@@ -30,6 +30,7 @@ import type { 世界条目层, 变更返回 } from './世界数据变更';
 import { 建世界数据环境, 导出初始世界模板, 导入初始世界模板, 清空世界, 添加组织, 移除事件, 移除组织, 移除世界条目 } from './世界数据变更';
 import { 筛事件, 构建推进记录, 构建报错报告 } from './面板动作';
 import { 解析名单 } from '../共用/世界书排除';
+import { 规范标签规则项, 校验标签规则 } from '../共用/楼层标签过滤';
 import { 层序, 取弹窗配色, 取根变量, 悬浮球直径 } from './主题';
 import { 使用面板机制 } from '../共用/面板机制';
 import { 使用推进弹条 } from './推进弹条';
@@ -395,8 +396,9 @@ const worldbookExcludeText = computed({
 });
 const tagListText = computed({
   get: () => (settings.value.标签.列表 ?? []).join('\n'),
-  set: (t: string) => { settings.value.标签.列表 = 解析名单(t).map(i => i.replace(/^<|>$/g, '')).filter(Boolean); },
+  set: (t: string) => { settings.value.标签.列表 = 解析名单(t).map(规范标签规则项).filter(Boolean); },
 });
+const tagRegexErrors = computed(() => 校验标签规则(settings.value.标签?.列表));
 
 const joinRecord = () => 构建推进记录(debugLog.value, fmtTimestamp);
 const buildErrorReport = () => 构建报错报告(debugLog.value, getSettings().接口.模型 || '(未选)', 版本标签(), fmtTimestamp);
@@ -548,7 +550,7 @@ const 世界档案段 = computed(() => [
 <label class="yh-field"><span class="yh-field-label">世界书排除条目（每行一条）</span><textarea v-model="worldbookExcludeText" class="yh-input yh-textarea" rows="3" placeholder="标题里含这些字就排除，如&#10;[mvu_update]"></textarea></label>
 <div class="yh-field-pair">
 <label class="yh-field"><span class="yh-field-label">楼层标签过滤·模式</span><select v-model="settings.标签.模式" class="yh-input yh-select"><option value="排除">排除——删掉这些标签里的内容</option><option value="只读">只读——只读这些标签里的内容</option></select></label>
-<label class="yh-field"><span class="yh-field-label">标签列表（每行一条）</span><textarea v-model="tagListText" class="yh-input yh-textarea" rows="3" placeholder="如&#10;thinking&#10;aftertalk"></textarea></label>
+<label class="yh-field"><span class="yh-field-label">标签 / 正则列表（每行一条）</span><textarea v-model="tagListText" class="yh-input yh-textarea" rows="3" placeholder="标签名或 /正则/标志，如&#10;thinking&#10;aftertalk&#10;/【系统】[\s\S]*?【\/系统】/g"></textarea><span class="yh-field-hint">支持直接写标签名，或写 /正则/标志（只读模式优先取括号捕获组）；可混写</span><span v-if="tagRegexErrors.length" class="yh-field-hint" style="color: var(--yh-seal)">正则语法无效（将跳过）：{{ tagRegexErrors.map(e => `${e.raw}（${e.error}）`).join('；') }}</span></label>
 </div>
 </div>
 </div>

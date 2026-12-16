@@ -227,7 +227,9 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
     },
     devtool: argv.mode === 'production' ? 'source-map' : 'eval-source-map',
     watchOptions: {
-      ignored: ['**/dist', '**/node_modules'],
+      // 编辑器/工具的原子写会在源码旁留下 .xxx.tmpdir/ 临时目录，里面的文件经常被锁住；
+      // chokidar 去 watch 它就会 EBUSY 崩掉（dev 服务跟着一起退）。临时文件一律不看。
+      ignored: ['**/dist', '**/node_modules', '**/.*.tmpdir/**', '**/*.tmp'],
     },
     entry: path.join(import.meta.dirname, entry.script),
     target: 'browserslist',

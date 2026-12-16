@@ -19,6 +19,7 @@ import { 版本标签 } from './版本';
 import { 判定给模型, 掷到期判定, 收尾到期判定 } from './到期判定';
 import { 维护节奏 } from './节奏';
 import { 格式化彼方公域切片, 读取彼方公域切片 } from './彼方联动';
+import { 决策已配置, 执行前置决策, 执行后置决策, 应用后置决策, type 前置决策 } from './决策';
 import type { WorldData } from './schema';
 
 export function 收集世界实体扫描词(data: WorldData): string {
@@ -131,9 +132,16 @@ export async function updateWorld(force = false): Promise<推进结果> {
     if (anchor == null) return { 状态: '跳过', 说明: '没有可分析的AI回复' };
     activeAnchor = anchor;
     if (!force && saved.处理到楼层 > anchor) return { 状态: '跳过', 说明: `楼层 #${anchor} 已包含在已处理进度（#${saved.处理到楼层}）内，不重复推进` };
+    const 频率 = Math.max(1, settings.运转.更新频率 ?? 1);
+    if (!force && 频率 > 1) {
+      const 上次 = Math.max(saved.锚点楼层, saved.处理到楼层);
+      if (anchor - 上次 < 频率) return { 状态: '跳过', 说明: `距上次快照不足 ${频率} 层（上次 #${上次}，本轮 #${anchor}），等凑够 ${频率} 个消息楼层再推进` };
+    }
     origin = 绑定楼层(anchor);
     if (!origin.聊天) throw Error('当前聊天身份不可确认，未发起推进');
-    const data = force && saved.锚点楼层 === anchor ? 世界状态存档.重推基准(anchor) : saved;
+    // 手动重推只回滚"推进写下的那一份"；手改/模板导入的存档（写入来源非推进）不得被手动推进回滚
+    const 可重推 = force && saved.锚点楼层 === anchor && saved.写入来源 === '推进';
+    const data = 可重推 ? 世界状态存档.重推基准(anchor) : saved;
     const input = 收集推进输入(读取输入窗口(anchor, settings.运转.读取最近回复数, data.处理到楼层, data.锚点楼层 >= 0), {
       anchorFloor: anchor, recentCount: settings.运转.读取最近回复数,
       processedFloor: data.处理到楼层, clearFloor,
@@ -162,7 +170,24 @@ export async function updateWorld(force = false): Promise<推进结果> {
       : new Map();
     const 彼方切片 = settings.运转.联动彼方 !== false ? 读取彼方公域切片(host, anchor, data.世界.主角所在) : null;
     const 彼方人物动向 = 彼方切片 ? 格式化彼方公域切片(彼方切片) : '';
-    const workEvents = 选工作事件(data, settings, [input.context, input.reply].join('\n'), new Set(本轮判定.keys())).map(e => e.id || e.标题);
+    let workEvents = 选工作事件(data, settings, [input.context, input.reply].join('\n'), new Set(本轮判定.keys())).map(e => e.id || e.标题);
+    // 语义层·前置决策：可补充工作集（只认现存事件键）；失败/未配置一律跳过，不影响本轮推进
+    let 前置: 前置决策 | null = null;
+    if (决策已配置(settings)) {
+      try {
+        前置 = await 执行前置决策(settings, {
+          正文: input.reply, 世界时间: data.世界.时间, 主角所在: data.世界.主角所在,
+          地区名: Object.keys(data.地区 ?? {}),
+          非工作集事件: data.事件.filter(ev => !workEvents.includes(ev.id || ev.标题)),
+        }, signal);
+        if (前置?.补充工作事件?.length) {
+          const 有效 = new Set(data.事件.map(ev => ev.id || ev.标题));
+          workEvents = [...new Set([...workEvents, ...前置.补充工作事件.filter(k => 有效.has(k))])];
+        }
+      } catch (e) { console.warn('[烟火] 前置决策失败，已跳过:', e); }
+    }
+    // 到期判定只作用于本轮工作集：没发给模型的事件不得被收尾记成"未展开沿用"
+    const 工作集判定 = new Map([...本轮判定].filter(([k]) => workEvents.includes(k)));
     const messages = buildTickMessages({
       world: data, reply: input.reply, replyCount: input.recent.length, context: input.context,
       timeJump: timeConstraint.跳跃, 时间约束: timeConstraint.提示, 跨日: crossed,
@@ -171,12 +196,14 @@ export async function updateWorld(force = false): Promise<推进结果> {
       playerName: host.persona.name(), playerDesc: host.persona.description(),
       预填充: settings.运转.预填充, 世界形势: settings.运转.世界形势,
       世界日程: settings.运转.世界日程, 世界指标: settings.运转.世界指标, 世界密度: settings.运转.世界密度,
-      到期判定: 判定给模型(本轮判定), 彼方人物动向, 自定义提示词: settings.运转.自定义提示词,
+      到期判定: 判定给模型(工作集判定), 彼方人物动向, 自定义提示词: settings.运转.自定义提示词,
+      语义信号: 前置?.提示文本 ?? '',
     });
     const notes = [
       ...input.warnings, ...(books?.warnings ?? []), '世界书记忆按完整聊天原文独立重扫，未核实与主请求同批',
       ...(彼方切片 ? [`已联动彼方幕后人物（${彼方切片.条目.length} 人，截至 #${彼方切片.楼层} 楼；仅公域与暗中打算字段）`] : []),
       ...[...本轮判定].map(([k, j]) => `到期判定：${data.事件.find(e => (e.id || e.标题) === k)?.标题 ?? k} → ${j.结果}`),
+      ...(前置?.提示文本 ? ['语义信号：' + 前置.提示文本.replace(/\n/g, '；')] : []),
     ];
     debug.开始新记录({
       time: Date.now(), model: settings.接口.模型, replyIds: input.recent.map(r => r.message_id), replyPreview: input.reply,
@@ -205,9 +232,27 @@ export async function updateWorld(force = false): Promise<推进结果> {
       记日志: log => { if (origin && host.chat.currentChatId() === origin.聊天) debug.record(log); },
       报进度: text => { updating.message = text; },
     });
-    check(); stage = '快照提交';
-    const 收尾 = 收尾到期判定(data, result.parsed, 本轮判定);
-    result.parsed = { ...收尾.数据, 维护备注: [...(收尾.数据.维护备注 ?? []), ...收尾.备注] };
+    check(); stage = '语义质检';
+    // 语义层·后置质检：命中时按设置决定仅告警或回退命中条目；失败/未配置一律跳过
+    let 后置备注: string[] = [];
+    if (决策已配置(settings)) {
+      try {
+        const 后置 = await 执行后置决策(settings, {
+          旧数据: data, 新数据: result.parsed, 前置, 正文: input.reply,
+        }, signal);
+        if (后置) {
+          const 处置 = settings.决策.质检处置 === '回退命中' ? '回退命中' : '仅告警';
+          const 应用 = 应用后置决策(data, result.parsed, 后置, 处置);
+          result.parsed = 应用.数据;
+          后置备注 = 应用.备注;
+        }
+      } catch (e) { console.warn('[烟火] 后置语义质检失败，已跳过:', e); }
+      check();
+    }
+    stage = '快照提交';
+    // 收尾只喂工作集那份判定
+    const 收尾 = 收尾到期判定(data, result.parsed, 工作集判定);
+    result.parsed = { ...收尾.数据, 维护备注: [...(收尾.数据.维护备注 ?? []), ...收尾.备注, ...后置备注] };
     const 节奏 = 维护节奏(data, result.parsed, 事件账目(data.事件, result.parsed.事件).added.length);
     const 本轮注入 = 构建公开摘要({ ...result.parsed, 上次注入: data.上次注入 }, getFreshSettings()).selectedIds;
     const candidate = {

@@ -1,6 +1,6 @@
 import { parse as parseJson5 } from 'json5';
-import type { WorldData, WorldEvent, WorldFaction } from './schema';
-import { EVENT_STAGE } from './schema';
+import type { WorldData, WorldEvent, WorldFaction, 世界历法 } from './schema';
+import { EVENT_STAGE, 是世界历法 } from './schema';
 import { getSettings } from './settings';
 import { clearAllData, emptyData, saveData, useDiffStore, useStateStore } from './state';
 import { syncWorldbookEntry } from './inject';
@@ -106,12 +106,40 @@ function 存映射(
   return 落盘并同步({ ...data, 世界: world, [layer]: map } as WorldData, env, opts.msg);
 }
 
-type 概述草稿 = { 时间?: string; 主角所在?: string; 氛围?: string };
+type 概述草稿 = { 时间?: string; 主角所在?: string; 氛围?: string; 历法?: 世界历法 | ''; 纪元?: string; 天时?: string };
 export function 保存世界概述(数据: WorldData, 草稿: 概述草稿, 环境: 世界数据环境, 基准?: 概述草稿): 变更返回 {
-  const pick = (s: 概述草稿) => ({ 时间: 文本(s.时间), 主角所在: 文本(s.主角所在), 氛围: 文本(s.氛围) });
-  const f = 只写改动(pick(草稿), 基准 ? pick(基准) : undefined, { ...数据.世界, 主角所在: 数据.世界.主角所在 ?? '' });
+  const pick = (s: 概述草稿) => ({
+    时间: 文本(s.时间),
+    主角所在: 文本(s.主角所在),
+    氛围: 文本(s.氛围),
+    ...('历法' in s ? { 历法: 文本(s.历法) } : {}),
+    ...('纪元' in s ? { 纪元: 文本(s.纪元) } : {}),
+    ...('天时' in s ? { 天时: 文本(s.天时) } : {}),
+  });
+  const cur = { ...数据.世界, 主角所在: 数据.世界.主角所在 ?? '', 历法: 数据.世界.历法 ?? '', 纪元: 数据.世界.纪元 ?? '', 天时: 数据.世界.天时 ?? '' };
+  const f = 只写改动(pick(草稿), 基准 ? pick(基准) : undefined, cur);
   const loc = 文本(f.主角所在);
-  return 落盘并同步({ ...数据, 世界: { 时间: 文本(f.时间), ...(loc ? { 主角所在: loc } : {}), 氛围: 文本(f.氛围) } }, 环境, '已保存世界概述');
+  const calRaw = '历法' in f ? 文本(f.历法) : 文本(数据.世界.历法);
+  const cal: 世界历法 | undefined = 是世界历法(calRaw) ? calRaw : undefined;
+  const era = '纪元' in f ? 文本(f.纪元) : 文本(数据.世界.纪元);
+  const 天时 = '天时' in f ? 文本(f.天时) : 文本(数据.世界.天时);
+  const { 时间: _t, 主角所在: _l, 氛围: _a, 历法: _c, 纪元: _e, 天时: _s, 总览: _o, ...rest } = 数据.世界 as Record<string, any>;
+  return 落盘并同步(
+    {
+      ...数据,
+      世界: {
+        ...rest,
+        时间: 文本(f.时间),
+        ...(loc ? { 主角所在: loc } : {}),
+        氛围: 文本(f.氛围),
+        ...(cal ? { 历法: cal } : {}),
+        ...(era ? { 纪元: era } : {}),
+        ...(天时 ? { 天时 } : {}),
+      },
+    },
+    环境,
+    '已保存世界概述',
+  );
 }
 
 export function 保存世界条目(
@@ -138,7 +166,8 @@ export function 保存世界条目(
   const idx = oldName ? list.findIndex(e => e[k] === oldName) : -1;
   if (list.some((e, i) => e[k] === name && i !== idx)) return 拒绝(数据, `「${name}」已经存在, 请换个名字`);
   if (idx < 0 && list.length >= def.容量) return 拒绝(数据, `${层}最多 ${def.容量} 条, 请先删掉一条再添加`);
-  const item = 构条目(全部字段(def), 只写改动(草稿, 基准, idx >= 0 ? list[idx] : {}), {}, k, name);
+  const oldItem = idx >= 0 ? list[idx] : {};
+  const item = 构条目(全部字段(def), 只写改动(草稿, 基准, oldItem), oldItem, k, name);
   if (idx >= 0) list[idx] = item;
   else list.push(item);
   return 落盘并同步({ ...数据, [层]: list } as WorldData, 环境, `已保存${层}「${name}」`);

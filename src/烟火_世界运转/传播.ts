@@ -18,22 +18,27 @@ export function 属于本地(event: Pick<WorldEvent, '地点'>, 主角所在: st
   const loc = String(event.地点 ?? '').trim();
   const cur = String(主角所在 ?? '').trim();
   if (!loc || !cur) return false;
-  if (loc.includes(cur) || cur.includes(loc)) return true;
+  // includes 匹配要求较短方至少 2 个字：单字/短后缀（如「城」「府」）不再误判成本地
+  if (Math.min(loc.length, cur.length) >= 2 && (loc.includes(cur) || cur.includes(loc))) return true;
   const a = loc.split(/[/／]/).map(s => s.trim()).filter(Boolean);
   const b = cur.split(/[/／]/).map(s => s.trim()).filter(Boolean);
   return a.length > 1 && b.length > 1 && a[0].length >= 2 && a[0] === b[0];
 }
 
+/** 整体词：全境/全国/全域/全网/全球/各国/全大陆 等，事发地不落在某一个具体地区 */
+const 整体地点 = /^(?:全|整)?(?:境|国|域|网|球|大陆|世界|天下|朝廷|朝野|全国|全网|全球|全境|全域|各国|全大陆|世界各地|举国|天下)$/;
+
 export function 判地缘(event: Pick<WorldEvent, '地点'>, data: Pick<WorldData, '地区'>, 主角所在: string): 地缘关系 {
   if (属于本地(event, 主角所在)) return '本地';
   const loc = String(event.地点 ?? '').trim();
   if (!loc) return '邻近';
+  if (整体地点.test(loc)) return '邻近';
   const regions = data.地区 ?? {};
   const names = Object.keys(regions);
   const evRegion = 归到地区(loc, names);
   if (evRegion && (evRegion === 主角所在 || 属于本地({ 地点: evRegion }, 主角所在))) return '本地';
   const target = evRegion ?? loc;
-  const splitAdj = (v: unknown) => String(v ?? '').split(/[、,，；;·・/／\r\n]+/).map(s => s.trim()).filter(Boolean);
+  const splitAdj = (v: unknown) => String(v ?? '').split(/[、,，；;\r\n]+/).map(s => s.trim()).filter(Boolean);
   const sameCity = names.filter(n => n === 主角所在 || 属于本地({ 地点: n }, 主角所在));
   const localRing = sameCity.length ? sameCity : [主角所在];
   const localAdj = new Set(localRing.flatMap(n => splitAdj(regions[n]?.邻近地区)));
@@ -80,7 +85,8 @@ export interface 传播上下文 {
 }
 
 export function 推算所闻(event: WorldEvent, 上下文: 传播上下文): 所闻 {
-  const 关系 = 判地缘(event, 上下文.data, 上下文.主角所在);
+  // 没写地点、且实际只在本级传播的事件：按本地算（古代也能到达，不再"邻近→传不到"）
+  const 关系: 地缘关系 = !String(event.地点 ?? '').trim() && 实际传播(event) === '本地' ? '本地' : 判地缘(event, 上下文.data, 上下文.主角所在);
   const level = 实际传播(event);
   const lag = 时滞天数(level, 关系, 上下文.速度);
   const rawCh = 规范化渠道值(event.渠道);
@@ -91,17 +97,22 @@ export function 推算所闻(event: WorldEvent, 上下文: 传播上下文): 所
   const latestDay = 解析日期(event.时间)?.天;
   if (latestDay == null) return { 到达: true, 最新: true, 关系, 公告, 渠道性质 };
 
-  const steps = [
+  // 有「公开时间」：早于公开时间的历史演变步不参与传播；过滤后无步则用公开时间合成一步
+  const 公开天 = 解析日期((event as { 公开时间?: string }).公开时间)?.天;
+  const 全部步 = [
     ...(event.演变 ?? []).map(s => ({ 天: 解析日期(s.时间)?.天 ?? latestDay, 时间: s.时间 || event.时间, 变化: s.变化 })),
     { 天: latestDay, 时间: event.时间, 变化: '' },
   ];
-  const maxDay = Math.max(...steps.map(s => s.天));
-  const arrived = steps.filter(s => (上下文.今 - s.天) / 一日毫秒 >= lag);
+  const steps = 公开天 == null ? 全部步 : 全部步.filter(s => s.天 >= 公开天);
+  const 可用步 = steps.length ? steps
+    : [{ 天: 公开天!, 时间: String((event as { 公开时间?: string }).公开时间 ?? ''), 变化: String(event.描述 ?? '') }];
+  const maxDay = Math.max(...可用步.map(s => s.天));
+  const arrived = 可用步.filter(s => (上下文.今 - s.天) / 一日毫秒 >= lag);
   if (!arrived.length) {
-    const minDay = Math.min(...steps.map(s => s.天));
+    const minDay = Math.min(...可用步.map(s => s.天));
     return { 到达: false, 最新: false, 关系, 公告, 渠道性质, 原因: '在途', 预计剩余天数: Math.max(1, Math.ceil(lag - (上下文.今 - minDay) / 一日毫秒)) };
   }
-  const heard = arrived.reduce((a, b) => (b.天 > a.天 ? b : a));
+  const heard = arrived.reduce((a, b) => (b.天 >= a.天 ? b : a));
   if (heard.天 >= maxDay) return { 到达: true, 最新: true, 关系, 公告, 渠道性质 };
   return { 到达: true, 最新: false, 关系, 公告, 渠道性质, 听到时间: heard.时间, 听到变化: heard.变化, 距今天数: Math.round((上下文.今 - heard.天) / 一日毫秒) };
 }

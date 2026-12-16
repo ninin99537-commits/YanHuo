@@ -40,33 +40,30 @@ function 归档身份键(p: string, e: unknown): string | null {
 }
 
 export function 入池(前缀: string, 条目们: readonly unknown[], 池: 归档池): { 引用: string[]; 新增: 归档池 } {
-  const 引用: string[] = [], 新增: 归档池 = {}, idMap = new Map<string, string>();
-  for (const [k, v] of Object.entries(池)) { if (k.startsWith(前缀)) { const id = 归档身份键(前缀, v); if (id) idMap.set(id, k); } }
+  const 引用: string[] = [], 新增: 归档池 = {};
   for (const item of 条目们) {
     const ser = 稳定串(item), id = 归档身份键(前缀, item);
-    let key: string;
-    if (id && idMap.has(id)) {
-      key = idMap.get(id)!;
-      if (稳定串(key in 新增 ? 新增[key] : 池[key]) !== ser) 新增[key] = klona(item);
-    } else {
-      const root = `${前缀}${指纹(ser)}`;
-      key = root;
-      for (let n = 2; ; n++) {
-        const cur = key in 新增 ? 新增[key] : 池[key];
-        if (cur === undefined || 稳定串(cur) === ser) break;
-        key = `${root}-${n}`;
-      }
-      if (池[key] === undefined && 新增[key] === undefined) 新增[key] = klona(item);
-      if (id) idMap.set(id, key);
+    // 键里带内容指纹：归档池**只增不改** —— 任何已有条目都不会被原地覆盖（旧快照引用的老格式键照旧可读，不做 GC）
+    const root = id ? `${id}:${指纹(ser)}` : `${前缀}${指纹(ser)}`;
+    let key = root;
+    for (let n = 2; ; n++) {
+      const cur = key in 新增 ? 新增[key] : 池[key];
+      if (cur === undefined || 稳定串(cur) === ser) break;
+      key = `${root}-${n}`;
     }
+    if (!(key in 新增) && 池[key] === undefined) 新增[key] = klona(item);
     if (!引用.includes(key)) 引用.push(key);
   }
   return { 引用, 新增 };
 }
 
+/** 归档池读取失败标记：loadData 读/解析失败时置真，下一次成功读取清零；置真期间拒绝写快照（防止拿空池继续写、覆盖已有状态） */
+let 存档读取失败 = false;
+
 export function 读归档池(): 归档池 {
-  try { const p = useHost().vars.get({ type: 'chat' })?.[ARCHIVE_KEY]?.条目; return 是对象(p) ? p : {}; }
-  catch (e) { console.warn('[烟火] 归档池暂不可读:', e); return {}; }
+  // 读取失败直接抛给上层（loadData 置标记、writeStateSnapshot 拒写），不再静默返回 {}
+  const p = useHost().vars.get({ type: 'chat' })?.[ARCHIVE_KEY]?.条目;
+  return 是对象(p) ? p : {};
 }
 
 function 写归档池(新增: 归档池): boolean {
@@ -175,27 +172,34 @@ function 重建事件(list: unknown[]): WorldEvent[] {
   return out;
 }
 
-const 重建暗线 = (list: unknown[]): WorldSeed[] => list.filter(是对象).map(r => { const s = 规范化条目<WorldSeed>(取层('暗线'), r); if (typeof r.结束原因 === 'string' && r.结束原因) s.结束原因 = r.结束原因; return s; });
-const 重建日程 = (list: unknown[]): WorldOccasion[] => list.filter(是对象).map(o => 规范化条目<WorldOccasion>(取层('日程'), o));
+/** 层表里没登记、但要随快照原样往返的脚本维护时间戳（已登记的由 规范化条目 带出，这里只补漏） */
+const 带时间戳 = <T extends object>(item: T, raw: Record<string, unknown>): T => {
+  for (const k of ['更新于', '创建于'] as const) {
+    const v = raw[k];
+    if (typeof v === 'string' && v.trim() && !(k in item)) (item as Record<string, unknown>)[k] = v.trim();
+  }
+  return item;
+};
+
+const 重建暗线 = (list: unknown[]): WorldSeed[] => list.filter(是对象).map(r => { const s = 规范化条目<WorldSeed>(取层('暗线'), r); if (typeof r.结束原因 === 'string' && r.结束原因) s.结束原因 = r.结束原因; return 带时间戳(s, r); });
+const 重建日程 = (list: unknown[]): WorldOccasion[] => list.filter(是对象).map(o => 带时间戳(规范化条目<WorldOccasion>(取层('日程'), o), o));
 const 重建命名归档 = <T extends { 名称: string }>(list: unknown[], layer: '组织' | '形势', tk: string, withSt = false): T[] =>
   list.filter(是对象).filter(i => typeof i.名称 === 'string' && i.名称.trim().length > 0).map(raw => {
     const r = raw as Record<string, unknown>;
-    return {
+    return 带时间戳({
       名称: String(r.名称).trim(), ...规范化条目(取层(layer), r),
       ...(typeof r[tk] === 'string' && r[tk] ? { [tk]: r[tk] } : {}),
       ...(typeof r.结束原因 === 'string' && r.结束原因 ? { 结束原因: r.结束原因 } : {}),
       ...(withSt && (r.状态 === '已淡出' || r.状态 === '已解体') ? { 状态: r.状态 } : {}),
-    } as unknown as T;
+    } as unknown as T, r);
   });
 
-function 重建映射层<T extends object>(raw: unknown, layer: '组织' | '地区' | '形势' | '指标', keepUpd = false): Record<string, T> {
+function 重建映射层<T extends object>(raw: unknown, layer: '组织' | '地区' | '形势' | '指标'): Record<string, T> {
   const out: Record<string, T> = {}, def = 取层(layer);
   if (!是对象(raw)) return out;
   for (const [n, e] of Object.entries(raw)) {
     if (!e || typeof e !== 'object') continue;
-    const item = 规范化条目<T>(def, e as Record<string, unknown>);
-    if (keepUpd && typeof (e as any).更新于 === 'string' && (e as any).更新于.trim()) (item as any).更新于 = (e as any).更新于.trim();
-    out[n] = item;
+    out[n] = 带时间戳(规范化条目<T>(def, e as Record<string, unknown>), e as Record<string, unknown>);
   }
   return out;
 }
@@ -210,13 +214,17 @@ export function sanitizeSnapshot(原快照: Record<string, any>, 池: 归档池 
   if (miss.length) console.warn(`[烟火] 快照引用的 ${miss.length} 条归档在归档池里找不到, 已略过: ${miss.slice(0, 5).join(', ')}${miss.length > 5 ? ' …' : ''}`);
   if (snapshot.世界 && typeof snapshot.世界 === 'object') {
     const loc = typeof snapshot.世界.主角所在 === 'string' ? snapshot.世界.主角所在.trim() : '';
-    data.世界 = { 时间: 清洗24点(String(snapshot.世界.时间 ?? '')), 氛围: String(snapshot.世界.氛围 ?? ''), ...(loc ? { 主角所在: loc } : {}) };
+    const 文本键 = (k: string) => (typeof snapshot.世界[k] === 'string' && snapshot.世界[k].trim() ? { [k]: snapshot.世界[k].trim() } : {});
+    data.世界 = {
+      时间: 清洗24点(String(snapshot.世界.时间 ?? '')), 氛围: String(snapshot.世界.氛围 ?? ''), ...(loc ? { 主角所在: loc } : {}),
+      ...文本键('历法'), ...文本键('纪元'), ...文本键('天时'),
+    } as WorldData['世界'];
   }
   const active = Array.isArray(snapshot.事件) ? 重建事件(snapshot.事件) : [];
   data.事件 = active.filter(e => e.阶段 !== '已结束');
   data.已结束 = [...(endSrc ? 重建事件(endSrc) : []), ...active.filter(e => e.阶段 === '已结束')];
-  data.组织 = 重建映射层<WorldFaction>(snapshot.组织, '组织', true);
-  data.地区 = 重建映射层<WorldRegion>(snapshot.地区, '地区', true);
+  data.组织 = 重建映射层<WorldFaction>(snapshot.组织, '组织');
+  data.地区 = 重建映射层<WorldRegion>(snapshot.地区, '地区');
   data.形势 = 重建映射层<WorldTrend>(snapshot.形势, '形势');
   data.指标 = 重建映射层<WorldMetric>(snapshot.指标, '指标');
   if (Array.isArray(snapshot.暗线)) data.暗线 = 重建暗线(snapshot.暗线);
@@ -235,6 +243,8 @@ export function sanitizeSnapshot(原快照: Record<string, any>, 池: 归档池 
     };
   }
   if (Array.isArray(snapshot.上次注入)) data.上次注入 = snapshot.上次注入.filter((k: unknown): k is string => typeof k === 'string' && k.length > 0);
+  if (Array.isArray(snapshot.维护备注)) data.维护备注 = snapshot.维护备注.filter((k: unknown): k is string => typeof k === 'string' && k.length > 0);
+  if (typeof snapshot.写入来源 === 'string' && snapshot.写入来源) data.写入来源 = snapshot.写入来源;
   return data;
 }
 
@@ -250,7 +260,8 @@ const 建快照存储 = (meta: ChatMeta): 快照存储 => ({
 
 export function loadData(excludeFloor = -1): WorldData {
   try {
-    const meta = loadMeta(), floors = [...meta.快照楼层].sort((a, b) => a - b);
+    // 索引读不到（loadMeta strict 抛错）= 存档不可读：落到 catch 置标记并拒写，绝不拿空索引当"没有存档"继续跑
+    const meta = loadMeta(true), floors = [...meta.快照楼层].sort((a, b) => a - b);
     let lastId = -1;
     try { lastId = useHost().chat.lastMessageId(); } catch { /* ignore */ }
     console.info(`[烟火] loadData: 快照楼层=[${floors.join(',')}] lastId=${lastId}`);
@@ -267,10 +278,17 @@ export function loadData(excludeFloor = -1): WorldData {
       },
     });
     if (res.已删楼层.length) { meta.快照楼层 = meta.快照楼层.filter(f => !res.已删楼层.includes(f)); saveMeta(meta); }
-    if (!res.载荷) return { ...emptyData(), ...元数据字段(meta) };
+    if (!res.载荷) { 存档读取失败 = false; return { ...emptyData(), ...元数据字段(meta) }; }
     const snap = accMap.get(res.楼层) ?? res.载荷;
-    return { ...sanitizeSnapshot(snap, 读归档池()), 锚点楼层: res.楼层, 处理到楼层: Number(snap.处理到楼层 ?? 0) || 0, 处理签名: String(snap.处理签名 ?? ''), ...元数据字段(meta) };
-  } catch (e) { console.warn('[烟火] 读取世界状态失败, 使用空状态:', e); return emptyData(); }
+    const 池 = 读归档池();
+    const 读回 = { ...sanitizeSnapshot(snap, 池), 锚点楼层: res.楼层, 处理到楼层: Number(snap.处理到楼层 ?? 0) || 0, 处理签名: String(snap.处理签名 ?? ''), ...元数据字段(meta) };
+    存档读取失败 = false;
+    return 读回;
+  } catch (e) {
+    存档读取失败 = true;
+    console.error('[烟火] 读取世界状态失败（索引/楼层快照/归档池不可读）, 已暂停写入直到下次读取成功（防止用空状态覆盖已有存档）:', e);
+    return emptyData();
+  }
 }
 
 const 删楼层快照 = (f: number, warn: string) => { try { useHost().vars.del(STORAGE_KEY, { type: 'message', message_id: f }); } catch (e) { console.warn(warn, e); } };
@@ -298,6 +316,8 @@ function buildSnapshotPayload(data: WorldData, anchorFloor: number, processedFlo
       ...(data.统计?.上次新增时间 ? { 上次新增时间: data.统计.上次新增时间 } : {}),
     },
     处理签名: data.处理签名 ?? '',
+    维护备注: data.维护备注 ?? [],
+    写入来源: data.写入来源 ?? '',
     ...(data.上次注入?.length ? { 上次注入: [...data.上次注入] } : {}),
     ...refs,
   };
@@ -321,6 +341,10 @@ function 清理孤儿快照楼层(anchorFloor: number, retainedSet: Set<number>,
 export function writeStateSnapshot(data: WorldData, anchorFloor: number, processedFloor: number, _consumeClearLayer: boolean, metaInput: ChatMeta | null = null, origin?: 楼层归属): boolean {
   try {
     if (origin && !归属仍有效(origin)) return false;
+    if (存档读取失败) {
+      console.error('[烟火] 上一次读取世界状态失败（存档/归档池不可读），本次快照不提交：等下次读取成功后再写');
+      return false;
+    }
     const meta = klona(metaInput ?? loadMeta(true)), built = buildSnapshotPayload(data, anchorFloor, processedFloor, 读归档池());
     if (!built || !写归档池(built.新增)) return false;
     const { payload } = built, key = 分支键(anchorFloor), oldRaw = klona(useHost().vars.get({ type: 'message', message_id: anchorFloor })[STORAGE_KEY]);
@@ -355,12 +379,13 @@ export function writeStateSnapshot(data: WorldData, anchorFloor: number, process
 export function saveData(data: WorldData): boolean {
   try {
     const anchor = useHost().chat.lastMessageId();
-    return writeStateSnapshot(data, anchor, data.处理到楼层 === -1 ? anchor : (typeof data.处理到楼层 === 'number' ? data.处理到楼层 : 0), false);
+    // 面板手改 / 模板导入都走这里：记「手改」，手动推进不得把它当推进基准回滚
+    return writeStateSnapshot({ ...data, 写入来源: '手改' }, anchor, data.处理到楼层 === -1 ? anchor : (typeof data.处理到楼层 === 'number' ? data.处理到楼层 : 0), false);
   } catch (e) { console.error('[烟火] 保存世界状态失败:', e); toastError(`烟火: 保存失败 ${e instanceof Error ? e.message : String(e)}`, '烟火'); return false; }
 }
 
 export function 保存推进结果(data: WorldData, 锚点楼层: number, origin?: 楼层归属): 存档结果 {
-  const 落盘 = writeStateSnapshot({ ...data, 处理到楼层: 锚点楼层 }, 锚点楼层, 锚点楼层, false, null, origin);
+  const 落盘 = writeStateSnapshot({ ...data, 写入来源: '推进', 处理到楼层: 锚点楼层 }, 锚点楼层, 锚点楼层, false, null, origin);
   return { 落盘, 锚点楼层: 落盘 ? 锚点楼层 : -1, 数据: 落盘 ? loadData() : data, 说明: 落盘 ? `世界状态已存进楼层 #${锚点楼层}` : `楼层 #${锚点楼层} 未提交，保留上一份状态` };
 }
 

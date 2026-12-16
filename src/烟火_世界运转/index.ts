@@ -87,16 +87,7 @@ async function handleMessageReceived(message_id: number) {
       console.warn(`[烟火] 最新正文回复过短(过滤后 ${replyText.length}字 < 阈值 ${minLen}字), 疑似被截断, 已跳过本次自动推进`);
       return;
     }
-    const frequency = Math.max(1, settings.运转.更新频率);
-    if (frequency > 1) {
-      const lastId = useHost().chat.lastMessageId();
-      const from = Math.max(0, (useStateStore().data.处理到楼层 ?? 0) + 1);
-      if (lastId >= from) {
-        const fresh = useHost().chat.messages(`${from}-${lastId}`, { role: 'assistant' }).filter(m => m.role === 'assistant' && !m.is_hidden);
-        const count = settings.运转.慢一步 ? Math.max(0, fresh.length - 1) : fresh.length;
-        if (count < frequency) return;
-      }
-    }
+    // 更新频率（每 N 个消息楼层）由 update.ts 按"距上次快照的楼层距离"判定（O(1)，不读楼层列表）
   } catch { return; }
   await runLatest();
 }

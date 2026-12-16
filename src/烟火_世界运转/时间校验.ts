@@ -1,7 +1,7 @@
 export type 日期值 = { 年: number; 月: number; 日: number; 天: number };
 export type 世界时间约束 = { 类型: '正文绝对时间' | '正文相对跳跃' | '无正文时间'; 正文日期: 日期值 | null; 最早日期: 日期值 | null; 最晚日期: 日期值 | null; 跳跃: string | null; 提示: string; 不拦跨日?: boolean };
 export type 时间跳跃 = { text: string; min: number; max: number };
-export type 时间证据 = { 文本: string; 日期: 日期值 | null; 跳跃: 时间跳跃 | null; 来源: '场景标记' | '叙述日期' | '叙述跳跃' | '未采纳'; 未采纳原因: string | null };
+export type 时间证据 = { 文本: string; 日期: 日期值 | null; 跳跃: 时间跳跃 | null; 来源: '场景标记' | '叙述日期' | '叙述跳跃' | '未采纳'; 未采纳原因: string | null; 位置?: number };
 export type 跨日判定 = { 最少: number; 最多: number } | '首次' | null;
 
 const 一日毫秒 = 86400000;
@@ -63,7 +63,10 @@ const 历史年号元年: Readonly<Record<string, number>> = {
   崇祯: 1628, 顺治: 1644, 康熙: 1662, 雍正: 1723, 乾隆: 1736, 嘉庆: 1796, 道光: 1821, 咸丰: 1851,
   同治: 1862, 光绪: 1875, 宣统: 1909, 民国: 1912,
 };
-const 年号纪年式 = /(?:([\u4e00-\u9fa5]{2,4}?))?([元正一二三四五六七八九十百零〇\d]{1,4})年([\s·\-/]*)([正元腊冬一二三四五六七八九十\d]{1,2})月([\s·\-/]*)(初?[一二三四五六七八九十廿卅\d]{1,3})([日号])/;
+// 已知年号按长度降序拼 alternation：只吃真正的年号，不再把前面的叙述汉字（"赤霄""他道"）当成年号
+const 已知年号 = Object.keys(历史年号元年).sort((a, b) => b.length - a.length);
+const 年号纪年式 = new RegExp(`(${已知年号.join('|')})?([元正一二三四五六七八九十百零〇\\d]{1,4})年([\\s·\\-/]*)([正元腊冬一二三四五六七八九十\\d]{1,2})月([\\s·\\-/]*)(初?[一二三四五六七八九十廿卅\\d]{1,3})([日号])`);
+const 汉字 = /[\u4e00-\u9fa5]/;
 
 function 格式化中文小整数(n: number): string {
   if (!Number.isInteger(n) || n <= 0 || n >= 1000) return String(n);
@@ -74,14 +77,18 @@ function 格式化中文小整数(n: number): string {
   return r === 0 ? `${中文数字字[b]}百` : r < 10 ? `${中文数字字[b]}百零${中文数字字[r]}` : `${中文数字字[b]}百${格式化中文小整数(r)}`;
 }
 
-function 解析年号或中文日期匹配(m: RegExpExecArray): 日期值 | null {
+function 解析年号或中文日期匹配(m: RegExpExecArray, 全文 = ''): 日期值 | null {
   const era = m[1] ?? '', y = 解析中文小整数(m[2]), mo = 解析中文小整数(m[4]), d = 解析中文小整数(m[6]);
   if (y == null || mo == null || d == null || y <= 0) return null;
   let ad = y;
   if (era) {
-    const base = 历史年号元年[era] ?? (era.length > 2 ? (历史年号元年[era.slice(-2)] ?? 历史年号元年[era.slice(-4)]) : undefined);
-    if (base != null) ad = base + y - 1;
-    else { let h = 0; for (const c of era) h = (h * 131 + c.charCodeAt(0)) % 4000; ad = 3000 + h + y - 1; }
+    const base = 历史年号元年[era];
+    if (base == null) return null; // 未知年号：不再用哈希伪造公历年，直接不认
+    ad = base + y - 1;
+  } else if (y < 1000 && 全文 && 汉字.test(全文[m.index - 1] ?? '')) {
+    // 没捕获到年号、而年份表达式前面紧挨着汉字（"赤霄三年五月初五"被当成"三年五月初五"）→ 不认，
+    // 不能把"三年五月初五"当公元 3 年（四位数年份不存在年号歧义，照常认）
+    return null;
   }
   return 合法日期(ad, mo, d);
 }
@@ -95,7 +102,7 @@ export function 替换日期文本(原时间: string, 新日期: Date): string |
   if (iso) return splice(iso, `${iso[1]}${y}${iso[3]}${String(mo).padStart(2, '0')}${iso[3]}${String(d).padStart(2, '0')}`);
   const era = 年号纪年式.exec(s);
   if (!era) return null;
-  const orig = 解析年号或中文日期匹配(era), origY = 解析中文小整数(era[2]);
+  const orig = 解析年号或中文日期匹配(era, s), origY = 解析中文小整数(era[2]);
   if (!orig || origY == null || origY + (y - orig.年) <= 0) return null;
   const ny = origY + (y - orig.年);
   const sy = /^\d+$/.test(era[2]) ? String(ny) : (ny === 1 && era[2] === '元' ? '元' : 格式化中文小整数(ny));
@@ -109,7 +116,7 @@ export function 解析日期(text: unknown): 日期值 | null {
   const m = /(\d{4})年(\d{1,2})月(\d{1,2})[日号]/.exec(s) ?? /(?:^|[^\d])(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[^\d]|$)/.exec(s);
   if (m) return 合法日期(Number(m[1]), Number(m[2]), Number(m[3]));
   const era = 年号纪年式.exec(s);
-  return era ? 解析年号或中文日期匹配(era) : null;
+  return era ? 解析年号或中文日期匹配(era, s) : null;
 }
 
 const 加天 = (d: 日期值, days: number) => { const dt = new Date(d.天); dt.setUTCDate(dt.getUTCDate() + days); return 合法日期(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate())!; };
@@ -172,7 +179,7 @@ function 找日期们(text: string, 基准年?: number): 识别日期项[] {
     const i = (m.index ?? 0) + m[0].indexOf(m[1]);
     addFull(i, i + `${m[1]}-${m[2]}-${m[3]}`.length, 合法日期(+m[1], +m[2], +m[3]));
   }
-  for (const m of text.matchAll(new RegExp(年号纪年式.source, 'g'))) addFull(m.index ?? 0, (m.index ?? 0) + m[0].length, 解析年号或中文日期匹配(m), true);
+  for (const m of text.matchAll(new RegExp(年号纪年式.source, 'g'))) addFull(m.index ?? 0, (m.index ?? 0) + m[0].length, 解析年号或中文日期匹配(m, text), true);
   for (const m of text.matchAll(/(?:^|[^\d])(\d{1,2})月(\d{1,2})[日号]/g)) addNY((m.index ?? 0) + m[0].indexOf(m[1]), (m.index ?? 0) + m[0].length, +m[1], +m[2]);
   for (const m of text.matchAll(/(?:^|[^\d.:/年])(\d{1,2})-(\d{1,2})(?=[^\d\-./:天日周月年时分秒点人个件条次米元万亿千百%％岁层楼排座名]|$)/g)) {
     const i = (m.index ?? 0) + m[0].indexOf(m[1]);
@@ -231,14 +238,14 @@ function 单段证据(正文: string, 基准年?: number): 时间证据[] {
     else if ((reason = 排除原因(文, index, quotes))) src = '未采纳';
     else if ((是区间终点 && prevSrc === '叙述日期') || 属于独立叙述(文, 起, index)) src = '叙述日期';
     else { src = '未采纳'; reason = '非场景位置'; }
-    out.push({ 文本: 文, 日期: date, 跳跃: null, 来源: src, 未采纳原因: reason });
+    out.push({ 文本: 文, 日期: date, 跳跃: null, 来源: src, 未采纳原因: reason, 位置: index });
     prevSrc = src;
   }
   for (const { index, 跳跃 } of 找跳跃们(text)) {
     const { 文 } = 所在段(text, index), reason = 排除原因(文, index, quotes);
-    out.push({ 文本: 文, 日期: null, 跳跃, 来源: reason ? '未采纳' : '叙述跳跃', 未采纳原因: reason });
+    out.push({ 文本: 文, 日期: null, 跳跃, 来源: reason ? '未采纳' : '叙述跳跃', 未采纳原因: reason, 位置: index });
   }
-  return out;
+  return out.sort((a, b) => (a.位置 ?? 0) - (b.位置 ?? 0));
 }
 
 function 分段证据(reply: string | readonly string[], 基准年?: number): 时间证据[][] {
@@ -264,12 +271,14 @@ export function 建立世界时间约束(reply: string | readonly string[], oldW
   let absDate: 日期值 | null = null, absSrc: 时间证据['来源'] | null = null, minDate: 日期值 | null = null, maxDate: 日期值 | null = null;
   const jumps: 时间跳跃[] = [];
   for (const seg of segs) {
-    const segDates = seg.filter(e => (e.来源 === '场景标记' || e.来源 === '叙述日期') && e.日期);
-    const segJumps = seg.filter(e => e.来源 === '叙述跳跃' && e.跳跃).map(e => e.跳跃!);
-    jumps.push(...segJumps);
-    if (segDates.length) { const last = segDates[segDates.length - 1]; absDate = minDate = maxDate = last.日期!; absSrc = last.来源; continue; }
-    const j = 合并跳跃(segJumps), bMin = minDate ?? oldDate, bMax = maxDate ?? oldDate;
-    if (j && bMin && bMax) { minDate = 加天(bMin, j.min); maxDate = 加天(bMax, j.max); }
+    // 段内按位置顺序处理：绝对日期重置边界，其后的跳跃接着加天推进（不再被 continue 丢掉）
+    const 有效 = seg.filter(e => e.来源 === '场景标记' || e.来源 === '叙述日期' || e.来源 === '叙述跳跃').sort((a, b) => (a.位置 ?? 0) - (b.位置 ?? 0));
+    jumps.push(...有效.filter(e => e.来源 === '叙述跳跃' && e.跳跃).map(e => e.跳跃!));
+    for (const e of 有效) {
+      if (e.来源 !== '叙述跳跃') { absDate = minDate = maxDate = e.日期!; absSrc = e.来源; continue; }
+      const bMin = minDate ?? oldDate, bMax = maxDate ?? oldDate;
+      if (e.跳跃 && bMin && bMax) { minDate = 加天(bMin, e.跳跃.min); maxDate = 加天(bMax, e.跳跃.max); }
+    }
   }
   const jump = 合并跳跃(jumps);
   const 场景说明 = absSrc === '场景标记' ? '（当前时间取自正文的场景时间标记；同一层出现多个场景时间时取最后一个时间终点）' : '';
@@ -303,16 +312,38 @@ export function 校验世界时间(worldTime: string, c: 世界时间约束): st
 
 const 纯时段词 = /^(凌晨|清晨|早晨|早上|上午|正午|中午|午后|下午|傍晚|黄昏|薄暮|入夜|晚上|夜晚|夜里|夜间|深夜|午夜|半夜)$/;
 
+/** 把「上轮世界时间」切成日期部分：去掉末尾的时刻 / 时段词（保留年号、历法写法） */
+function 切出日期部分(s: string): string {
+  let t = s.trim();
+  for (let i = 0; i < 3; i++) {
+    const m = /\s+(\S+)$/.exec(t);
+    if (m && (纯时段词.test(m[1]) || /^\d{1,2}:\d{2}(?:\D.*)?$/.test(m[1]))) { t = t.slice(0, m.index).trim(); continue; }
+    break;
+  }
+  const iso = /^(.*?)[T·]\d{1,2}:\d{2}(?:\D.*)?$/.exec(t);
+  return (iso ? iso[1] : t).trim();
+}
+
 export function 保底世界时间(worldTime: string, oldWorldTime: string, constraint?: 世界时间约束): { 时间: string; 备注: string | null } {
   const raw = String(worldTime ?? '').trim().replace(/(^|[\s·T日号])24:00(?=[^\d]|$)/g, '$123:59'), oldStr = String(oldWorldTime ?? '').trim();
   const diag = constraint ? 校验世界时间(raw, constraint) : null;
+  if (!raw) return { 时间: oldStr, 备注: oldStr ? `「世界.时间」为空，已沿用上轮时间「${oldStr}」` : diag };
+  // 模型只给纯时段词：保留上轮的日期部分（含古代年号），只把末尾时刻换成该时段词 —— 不拿公历数值重写年号
+  if (纯时段词.test(raw)) {
+    const 日期部分 = 切出日期部分(oldStr);
+    if (日期部分 && !纯时段词.test(日期部分)) {
+      const filled = `${日期部分} ${raw}`;
+      return { 时间: filled, 备注: `「世界.时间」仅给出时段（${raw}），已自动补全上轮日期为「${filled}」，防止传播时滞与日程失效` };
+    }
+  }
   const oldDate = 解析日期(raw) ? null : 解析日期(oldStr);
   if (!oldDate) return { 时间: raw, 备注: diag };
   if (纯时段词.test(raw)) {
     const filled = /年/.test(oldStr) ? `${oldDate.年}年${oldDate.月}月${oldDate.日}日 ${raw}` : `${格式化ISO(oldDate)} ${raw}`;
     return { 时间: filled, 备注: `「世界.时间」仅给出时段（${raw}），已自动补全上轮公历日期为「${filled}」，防止传播时滞与日程失效` };
   }
-  return { 时间: oldStr, 备注: `「世界.时间」无法解析为公历日期（${raw || '空'}），已自动沿用上轮公历时间「${oldStr}」，防止传播时滞与日程失效` };
+  // 新时间不可解析：保留模型给的原文并写备注，不再静默丢弃
+  return { 时间: raw, 备注: `「世界.时间」无法解析为公历日期（${raw}），已保留原文未改写；传播时滞与日程换算本轮不生效，请人工确认` };
 }
 
 export function 算跨世界日(c: 世界时间约束, oldWorldTime: string): 跨日判定 {

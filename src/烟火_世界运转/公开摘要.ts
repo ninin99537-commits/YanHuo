@@ -24,12 +24,13 @@ const 来路标注 = (w: 所闻) => ` · ${w.关系 === '本地' ? '本地见闻
 const 字段行 = (cols: readonly string[] | null, item: Record<string, unknown>) => (cols ?? []).filter(k => !!item[k]).map(k => `${k}：${String(item[k])}`).join('\n');
 
 export function 选工作事件(data: WorldData, settings: Settings, evidence: string, 强制: ReadonlySet<string> = new Set()): WorldEvent[] {
-  const policy = 取运转策略(settings.运转), len = Math.max(1, data.事件.length), start = (data.统计.推进次数 ?? 0) % len, half = Math.max(1, Math.floor(policy.重点跟进 / 2));
+  const policy = 取运转策略(settings.运转), len = Math.max(1, data.事件.length), start = (data.统计.推进次数 ?? 0) % len;
   return data.事件.map((event, i) => {
     const pos = (i - start + data.事件.length) % len, due = 已达时刻(data.世界.时间, event.下次判定时间);
     const mentioned = [event.标题, event.组织, event.地点].filter(Boolean).some(k => evidence.includes(k));
     const waiting = !!event.等待条件 && !mentioned && !due;
-    const priority = 强制.has(事件键(event)) ? 40 : mentioned ? 30 : due ? 20 : waiting && pos < half ? 5 : waiting ? -10 : event.阶段 === '进行中' ? 10 : 0;
+    // 等待条件事件不再被 -10 压底：与进行中同档（10），靠轮换 pos 保证它们也能被复审
+    const priority = 强制.has(事件键(event)) ? 40 : mentioned ? 30 : due ? 20 : waiting || event.阶段 === '进行中' ? 10 : 0;
     return { event, priority, pos };
   }).sort((a, b) => b.priority - a.priority || a.pos - b.pos).slice(0, policy.重点跟进).map(r => r.event);
 }
@@ -126,16 +127,16 @@ export function 构建公开摘要(data: WorldData, settings: Settings, 选项: 
   const candidates = [...data.事件.filter(visible), ...(判定.生效 ? (data.已结束 ?? []).filter(e => e.公开性 === '公开' && 闻(e).到达 && !闻(e).最新) : [])];
   const selected = 选注入事件(candidates, policy.公开摘要, ctx), selectedIds = selected.map(事件键), selectedSet = new Set(selectedIds);
   const omittedIds = candidates.filter(e => !selectedSet.has(事件键(e))).map(事件键);
-  const 最近了结 = (data.已结束 ?? []).filter(e => e.公开性 === '公开' && e.结束原因 && (!判定.生效 || (闻(e).到达 && 闻(e).最新)) && ((距今天数(e.时间, 今) ?? 0) <= 7)).slice(-Math.min(2, Math.max(1, policy.公开摘要)));
+  const 最近了结 = (data.已结束 ?? []).filter(e => e.公开性 === '公开' && e.结束原因 && (!判定.生效 || (闻(e).到达 && 闻(e).最新)) && ((距今天数(e.结束时间 ?? e.时间, 今) ?? 0) <= 了结注入窗口天数)).slice(-Math.min(2, Math.max(1, policy.公开摘要)));
   const 了结Ids = 最近了结.map(事件键);
 
-  const 天时 = 取天时氛围(data.世界.时间 || ''), 氛围 = String(data.世界.氛围 ?? '').trim();
+  const 天时标签 = String(data.世界.天时 ?? '').trim() || 取天时氛围(data.世界.时间 || '')?.标签 || '', 氛围 = String(data.世界.氛围 ?? '').trim();
   const near = 取近期日程(data, settings, 今, loc), metrics = 取数据变化(data, settings, loc);
   const lines = [
     '[烟火 · 世界动向]',
     '以下为世界公共气候与动态。请将天时、时代风向与周边动态作为环境底色、街谈巷议或手机/报刊/告示碎片自然渗入叙事，形成远近景层次；角色只能通过合理渠道得知并议论，不可凭空全知，也不要生硬地大段播报。',
     ...(判定.生效 ? ['标"传言"的说法可能走样；标"约N天前的消息"的是所在地最近听到的，远方此刻可能已经变了。'] : []),
-    [`世界时间：${data.世界.时间 || '未知'}${loc ? ` ｜ 主角所在：${loc}` : ''}${天时 ? ` ｜ ${天时.标签}` : ''}`, ...(氛围 ? [`世界氛围：${氛围}`] : [])].join('\n'),
+    [`世界时间：${data.世界.时间 || '未知'}${loc ? ` ｜ 主角所在：${loc}` : ''}${天时标签 ? ` ｜ ${天时标签}` : ''}`, ...(氛围 ? [`世界氛围：${氛围}`] : [])].join('\n'),
     ...[
       所在地段(data, loc),
       时代风向段(data, settings),
@@ -222,7 +223,7 @@ export function 构建绿灯条目(data: WorldData, settings: Settings, 主角�
   for (const [name, f] of Object.entries(data.组织 ?? {})) {
     const k = name.trim();
     if (!k || !f || f.公开性 === '保密') continue;
-    const body = 字段行(['目标', '负责人', '覆盖范围', '外部关系'], f as unknown as Record<string, unknown>);
+    const body = 字段行(['目标', '动向', '负责人', '覆盖范围', '外部关系'], f as unknown as Record<string, unknown>);
     if (body) out.push({ 角色: '组织', 键: k, 显示名: k, 关键词: 提取组织关键词(k, f.负责人 ?? '', f.别名 ?? ''), 内容: `[烟火 · 组织档案]\n组织：${k}\n${body}` });
   }
   const rCols = [...(取层('地区').注入列 ?? []), '邻近地区'], allRegions = Object.keys(data.地区 ?? {}).map(k => k.trim()).filter(Boolean);

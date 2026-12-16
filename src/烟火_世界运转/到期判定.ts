@@ -58,9 +58,17 @@ export function 收尾到期判定(基准: Pick<WorldData, '事件'>, 新: World
     const k = 事件键(ev);
     const judge = 判定们.get(k);
     const { 判定: _drop, ...clean } = ev;
-    if (!judge) return clean as WorldEvent;
     const old = oldMap.get(k);
-    if (old && (tailOf(ev) !== tailOf(old) || ev.阶段 !== old.阶段)) return clean as WorldEvent;
+    if (!judge) {
+      // 本轮没有新判定：到期点没改就保留旧判定（下一轮沿用同一结果），到期点已改才清掉
+      const 沿用 = clean as WorldEvent;
+      if (!old?.判定) return 沿用;
+      return clean.下次判定时间 === old.判定.到期 ? { ...沿用, 判定: { ...old.判定 } } as WorldEvent : 沿用;
+    }
+    // 有新判定：演变末尾 / 阶段 / 描述 / 下次判定时间 任一变了都算"已展开"
+    const 已展开 = !old || tailOf(ev) !== tailOf(old) || ev.阶段 !== old.阶段
+      || String(ev.描述 ?? '') !== String(old.描述 ?? '') || String(ev.下次判定时间 ?? '') !== String(old.下次判定时间 ?? '');
+    if (已展开) return clean as WorldEvent;
     备注.push(`到期判定「${ev.标题}」→ ${judge.结果} 本轮未展开，下一轮沿用同一结果`);
     return { ...clean, 判定: { ...judge } } as WorldEvent;
   });

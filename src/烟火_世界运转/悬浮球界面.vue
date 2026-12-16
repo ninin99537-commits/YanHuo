@@ -12,7 +12,7 @@ import { 版本标签 } from './版本';
 import { syncWorldbookEntry } from './inject';
 import { buildInjectionPrompt } from './prompts';
 import type { WorldData, WorldEvent } from './schema';
-import { 传讯速度表, type 传讯速度 } from './schema';
+import { 世界历法表, 传讯速度表, type 传讯速度 } from './schema';
 import { 设传讯速度 } from './保存世界状态';
 import { 取节奏 } from './节奏';
 import { 解析日期 } from './时间校验';
@@ -31,6 +31,7 @@ import { 建世界数据环境, 导出初始世界模板, 导入初始世界模�
 import { 筛事件, 构建推进记录, 构建报错报告 } from './面板动作';
 import { 解析名单 } from '../共用/世界书排除';
 import { 规范标签规则项, 校验标签规则 } from '../共用/楼层标签过滤';
+import { 测试决策接口, 解析决策密钥池 } from '../共用/决策接口';
 import { 层序, 取弹窗配色, 取根变量, 悬浮球直径 } from './主题';
 import { 使用面板机制 } from '../共用/面板机制';
 import { 使用推进弹条 } from './推进弹条';
@@ -178,7 +179,7 @@ const seedList = computed(() => world.value.暗线 ?? []);
 const occasionList = computed(() => world.value.日程 ?? []);
 const metricEntries = computed(() => Object.entries(world.value.指标 ?? {}));
 const 主角所在 = computed(() => String(world.value.世界.主角所在 ?? '').trim());
-const 天时 = computed(() => 取天时氛围(world.value.世界.时间));
+const 天时 = computed(() => String(world.value.世界.天时 ?? '').trim() ? { 图标: 'sun' as const, 标签: String(world.value.世界.天时).trim() } : 取天时氛围(world.value.世界.时间));
 const 所在地 = computed(() => {
   const r = 主角所在.value ? world.value.地区?.[主角所在.value] : undefined;
   return r && (r.局势 || r.主事方 || r.外部关系 || r.概况) ? { 名: 主角所在.value, 地区: r } : null;
@@ -308,9 +309,13 @@ const factionRelatedEvents = computed(() => world.value.事件.filter(e => e.组
 const 组织表单字段 = [
   { key: '目标', label: '目标', rows: 2 },
   { key: '动向', label: '动向', rows: 2 },
+  { key: '现状', label: '现状（可选，如 活跃/蛰伏/内耗）', ph: '活跃 / 蛰伏 / 扩张中' },
+  { key: '实力', label: '实力（可选，体量/资源/武装）', ph: '人员、资金、武装或渠道体量' },
   { key: '背景', label: '背景（来龙去脉滚动总结）', rows: 3 },
+  { key: '所在地区', label: '所在地区（可选，总部或主要据点）', ph: '所属地区名' },
   { key: '覆盖范围', label: '覆盖范围（地盘与影响）', ph: '地区、行业或渠道' },
   { key: '外部关系', label: '外部关系', rows: 2, ph: '与其他组织的关系' },
+  { key: '关系', label: '关系（可选，对象：性质；…）', rows: 2, ph: '如 商会：合作；府衙：戒备' },
   { key: '负责人', label: '负责人（无具名人物留空）', ph: '如 家主·林远山' },
   { key: '别名', label: '别名（可选，顿号分隔）', ph: '简称或民间叫法，用于绿灯触发' },
 ] as const;
@@ -318,7 +323,7 @@ const 组织表单字段 = [
 type NewFactionDraft = Record<(typeof 组织表单字段)[number]['key'], string> & { 名称: string; 公开性: '公开' | '保密' };
 const newFactionDraft = ref<NewFactionDraft | null>(null);
 const startEditFaction = () => { const s = 打开组织会话(data.value, selectedFaction.value); if (s) { newFactionDraft.value = null; 会话.value = s; } };
-const startAddFaction = () => { 取消编辑(); newFactionDraft.value = { 名称: '', 目标: '', 动向: '', 背景: '', 覆盖范围: '', 外部关系: '', 负责人: '', 别名: '', 公开性: '公开' }; };
+const startAddFaction = () => { 取消编辑(); newFactionDraft.value = { 名称: '', 目标: '', 动向: '', 现状: '', 实力: '', 背景: '', 所在地区: '', 覆盖范围: '', 外部关系: '', 关系: '', 负责人: '', 别名: '', 公开性: '公开' }; };
 function saveNewFaction() {
   if (!newFactionDraft.value) return;
   const { 名称, ...draft } = newFactionDraft.value;
@@ -349,6 +354,8 @@ const showKey = ref(false);
 const fetchingModels = ref(false);
 const testing = ref(false);
 const testResult = ref<测试连接结果 | null>(null);
+const testingDecision = ref(false);
+const 决策密钥数 = computed(() => 解析决策密钥池(settings.value.决策?.密钥).length);
 const directDegraded = ref(直连是否已降级());
 const 同步直连状态 = () => { directDegraded.value = 直连是否已降级(); };
 const onDirectToggle = () => { 重置直连降级(); 同步直连状态(); };
@@ -371,6 +378,31 @@ async function onTestConnection() {
     testResult.value = { 可用: false, 提示: msg, 耗时毫秒: 0, 探测: [msg] };
     toastError(msg, '烟火·测试失败');
   } finally { 同步直连状态(); testing.value = false; }
+}
+async function onTestDecisionConnection() {
+  if (!String(settings.value.决策?.地址 ?? '').trim() || !String(settings.value.决策?.模型 ?? '').trim()) {
+    toastWarning('请先填写决策接口地址与模型名', '烟火');
+    return;
+  }
+  testingDecision.value = true;
+  try {
+    const res = await 测试决策接口(settings.value);
+    if (res.总数 === 0) {
+      toastWarning(res.明细[0]?.错误 || '未配置有效决策密钥', '烟火');
+      return;
+    }
+    if (res.可用数 === res.总数) {
+      toastSuccess(`决策模型连接正常：${res.可用数}/${res.总数} 可用，平均耗时 ${res.平均耗时ms}ms`);
+    } else if (res.可用数 > 0) {
+      const 失败摘要 = res.明细.filter(m => !m.ok).map(m => `${m.掩码}:${m.错误 || '失败'}`).join('；');
+      toastWarning(`决策模型部分可用：${res.可用数}/${res.总数} 可用（${失败摘要}）`, '烟火');
+    } else {
+      const 失败摘要 = res.明细.map(m => `${m.掩码}:${m.错误 || '失败'}`).join('；');
+      toastError(`决策模型连接失败：${失败摘要}`, '烟火·决策测试失败');
+    }
+  } catch (e) {
+    toastError(e instanceof Error ? e.message : String(e), '烟火·决策测试失败');
+  } finally { testingDecision.value = false; }
 }
 
 const presetName = ref('');
@@ -421,7 +453,7 @@ const toggleCollapse = (k: string) => { collapsed.value[k] = !collapsed.value[k]
 const trailOpen = ref<Record<string, boolean>>({});
 const toggleTrail = (k: string) => { trailOpen.value[k] = !trailOpen.value[k]; };
 const 日志折叠段 = [{ k: 'request', t: '发送给世界引擎的内容' }, { k: 'response', t: '世界引擎输出' }] as const;
-const 组织基础列 = [['目标', '目标'], ['负责人', '负责人'], ['覆盖范围', '覆盖范围'], ['外部关系', '外部关系']] as const;
+const 组织基础列 = [['目标', '目标'], ['现状', '现状'], ['实力', '实力'], ['负责人', '负责人'], ['所在地区', '所在地区'], ['覆盖范围', '覆盖范围'], ['外部关系', '外部关系'], ['关系', '关系']] as const;
 const 所在地字段 = [['局势', '局势'], ['主事方', '主事方'], ['外部关系', '外部关系'], ['概况', '概况']] as const;
 const 世界档案段 = computed(() => [
   { key: '形势' as WorldLayer, show: true, count: trendEntries.value.length },
@@ -542,6 +574,29 @@ const 世界档案段 = computed(() => [
 <label class="yh-field"><span class="yh-field-label">自定义提示词 / 补充规则（可选）</span><textarea v-model="settings.运转.自定义提示词" class="yh-input yh-textarea" rows="3" placeholder="留空则使用默认规则；可补充本世界观的特殊法则、禁忌或推进偏好"></textarea></label>
 </div>
 <div class="yh-set-col">
+<h3 class="yh-col-title">决策模型（可选 · Gemini Decisions）</h3>
+<div class="yh-toggles">
+<label class="yh-toggle"><input v-model="settings.决策.启用" type="checkbox" /><span class="yh-toggle-track"></span><span class="yh-toggle-text">启用决策模型<em>可选语义增强层：前置信号/工作集补充与后置语义去重/质检；失败静默降级不阻断推进</em></span></label>
+</div>
+<label class="yh-field"><span class="yh-field-label">决策接口地址</span><input v-model="settings.决策.地址" type="text" class="yh-input" placeholder="https://generativelanguage.googleapis.com/v1beta/decisions" /></label>
+<label class="yh-field"><span class="yh-field-label">API 密钥池（已识别 {{ 决策密钥数 }} 个）</span><textarea v-model="settings.决策.密钥" class="yh-input yh-textarea" rows="3" placeholder="一行一个 API Key，支持逗号/分号分隔，# 开头为注释&#10;AIzaSy…"></textarea><span class="yh-field-hint">支持多 Key 换行/逗号/分号分隔，# 开头为注释；自动轮询均摊额度，遇限流/鉴权错误冷却切换</span></label>
+<div class="yh-field-pair">
+<label class="yh-field"><span class="yh-field-label">决策模型</span><input v-model="settings.决策.模型" type="text" class="yh-input" placeholder="gemini-decision-1" /></label>
+<label class="yh-field"><span class="yh-field-label">超时秒数（3~60）</span><input v-model.number="settings.决策.超时秒数" type="number" min="3" max="60" class="yh-input" /></label>
+</div>
+<button class="yh-btn" :disabled="testingDecision" @click="onTestDecisionConnection"><PhLightning :size="13" weight="fill" />{{ testingDecision ? '测试中…' : '测试决策连接' }}</button>
+<div class="yh-toggles">
+<label class="yh-toggle"><input v-model="settings.决策.前置信号" type="checkbox" /><span class="yh-toggle-track"></span><span class="yh-toggle-text">前置语义信号<em>判断时间跨度、公共外溢、曝光信号与主角所在地区，作为参考注入本轮请求</em></span></label>
+<label class="yh-toggle"><input v-model="settings.决策.工作集补充" type="checkbox" /><span class="yh-toggle-track"></span><span class="yh-toggle-text">工作集语义补充<em>扫描未进工作集的活跃事件，命中正文提及或延续时自动补入本轮工作集</em></span></label>
+<label class="yh-toggle"><input v-model="settings.决策.语义去重" type="checkbox" /><span class="yh-toggle-track"></span><span class="yh-toggle-text">后置语义去重<em>识别与旧事件/旧暗线重合的新事件，自动并入旧事件或关联源暗线并归档</em></span></label>
+<label class="yh-toggle"><input v-model="settings.决策.后置质检" type="checkbox" /><span class="yh-toggle-track"></span><span class="yh-toggle-text">后置语义质检<em>复核新增/更新/了结事件是否存在主角私事立项、无依据编造或保密泄露</em></span></label>
+</div>
+<div class="yh-field-pair">
+<label class="yh-field"><span class="yh-field-label">质检处置</span><select v-model="settings.决策.质检处置" class="yh-input yh-select"><option value="仅告警">仅告警（仅记备注不改动）</option><option value="回退命中">回退命中（回退旧事件/拦截新事件）</option></select></label>
+<label class="yh-field"><span class="yh-field-label">拦截阈值（0.5~0.98）</span><input v-model.number="settings.决策.拦截阈值" type="number" step="0.01" min="0.5" max="0.98" class="yh-input" /></label>
+</div>
+</div>
+<div class="yh-set-col">
 <h3 class="yh-col-title">世界书与标签</h3>
 <div class="yh-toggles">
 <label class="yh-toggle"><input v-model="settings.运转.读取世界书" type="checkbox" /><span class="yh-toggle-track"></span><span class="yh-toggle-text">给世界引擎注入世界书<em>与主AI相同的激活方式，主AI读到什么它读到什么</em></span></label>
@@ -559,7 +614,7 @@ const 世界档案段 = computed(() => [
 <h3 class="yh-col-title">运转</h3>
 <div class="yh-toggles">
 <label class="yh-toggle"><input v-model="settings.启用运转" type="checkbox" /><span class="yh-toggle-track"></span><span class="yh-toggle-text">启用世界运转<em>关闭后不再调用接口、不再自动推进</em></span></label>
-<label class="yh-toggle"><input v-model="settings.运转.自动更新" type="checkbox" /><span class="yh-toggle-track"></span><span class="yh-toggle-text">自动推进<em>每次（或每 N 次）AI 回复后推进一次世界</em></span></label>
+<label class="yh-toggle"><input v-model="settings.运转.自动更新" type="checkbox" /><span class="yh-toggle-track"></span><span class="yh-toggle-text">自动推进<em>按楼层间隔自动推进一次世界</em></span></label>
 <label class="yh-toggle"><input v-model="settings.运转.慢一步" type="checkbox" /><span class="yh-toggle-track"></span><span class="yh-toggle-text">慢一步（不分析最新一层）<em>开启后，自动推进只分析到倒数第二层——世界状态永远比正文晚一步，但刚生成、可能被重roll的回复不会影响状态；点「推进」仍分析到最新一层</em></span></label>
 <label class="yh-toggle"><input v-model="settings.运转.世界形势" type="checkbox" /><span class="yh-toggle-track"></span><span class="yh-toggle-text">世界形势<em>大趋势（战云/商路/教派/新政等）；关掉后保留旧档案但不再维护</em></span></label>
 <label class="yh-toggle"><input v-model="settings.运转.世界日程" type="checkbox" /><span class="yh-toggle-track"></span><span class="yh-toggle-text">日程<em>按世界观生成节日、开市、检阅等周期节点</em></span></label>
@@ -568,7 +623,7 @@ const 世界档案段 = computed(() => [
 <label class="yh-toggle"><input v-model="settings.运转.联动彼方" type="checkbox" /><span class="yh-toggle-track"></span><span class="yh-toggle-text">联动彼方幕后人物<em>只读彼方人物的身份、目标与暗中打算（不含恋爱/生理/起居），供烟火联动推演暗线、组织动向或保密事件；无数据时自动跳过</em></span></label>
 </div>
 <div class="yh-field-pair">
-<label class="yh-field"><span class="yh-field-label" title="每 N 条 AI 回复自动推进一次世界，推荐 1~2（调大可降频省额度，但会延后世界响应）">更新频率（推荐 1~2）</span><input v-model.number="settings.运转.更新频率" type="number" min="1" max="50" class="yh-input" /></label>
+<label class="yh-field"><span class="yh-field-label" title="每 N 层消息（楼层）自动推进一次世界，推荐 1~2（调大可降频省额度，但会延后世界响应）">更新频率（每 N 层消息自动推进一次）</span><input v-model.number="settings.运转.更新频率" type="number" min="1" max="50" class="yh-input" /></label>
 <label class="yh-field"><span class="yh-field-label">读取最近回复数</span><input v-model.number="settings.运转.读取最近回复数" type="number" min="1" max="20" class="yh-input" /></label>
 </div>
 <div class="yh-field-pair">
@@ -619,6 +674,9 @@ const 世界档案段 = computed(() => [
 <div v-if="概述会话" class="yh-edit-grid">
 <label class="yh-field"><span class="yh-field-label">当前时间</span><input v-model="概述会话.草稿.时间" type="text" class="yh-input" placeholder="如 0137-06-12 07:45" /></label>
 <label class="yh-field"><span class="yh-field-label">主角所在</span><input v-model="概述会话.草稿.主角所在" type="text" class="yh-input" placeholder="填地区名；留空 = 未知（不判本地、不出【所在地】）" /></label>
+<label class="yh-field"><span class="yh-field-label">历法（可选）</span><select v-model="概述会话.草稿.历法" class="yh-input yh-select"><option value="">未指定</option><option v-for="c in 世界历法表" :key="c" :value="c">{{ c }}</option></select></label>
+<label class="yh-field"><span class="yh-field-label">纪元（可选）</span><input v-model="概述会话.草稿.纪元" type="text" class="yh-input" placeholder="如 开元 / 新历 / 帝国历" /></label>
+<label class="yh-field"><span class="yh-field-label">天时（可选）</span><input v-model="概述会话.草稿.天时" type="text" class="yh-input" placeholder="当前天气/时令/天象，如 梅雨初歇 / 寒潮将至" /></label>
 <label class="yh-field yh-field-wide"><span class="yh-field-label">氛围</span><input v-model="概述会话.草稿.氛围" type="text" class="yh-input" placeholder="一句当前世界整体氛围，非主角身边的氛围，而是整个世界的主调" /></label>
 </div>
 </section>
@@ -653,6 +711,20 @@ const 世界档案段 = computed(() => [
 <div class="yh-edit-row">
 <select v-model="editingEvent!.草稿.渠道" class="yh-input yh-select"><option v-for="s in 渠道选项" :key="s" :value="s">{{ s }}</option></select>
 <input v-model="editingEvent!.草稿.组织" class="yh-input" placeholder="关联组织" /><input v-model="editingEvent!.草稿.关联形势" class="yh-input" placeholder="关联形势（可选）" />
+</div>
+<div class="yh-edit-row">
+<input v-model="editingEvent!.草稿.开始时间" class="yh-input" placeholder="开始时间（可选）" />
+<input v-model="editingEvent!.草稿.结束时间" class="yh-input" placeholder="结束时间（可选）" />
+<input v-model="editingEvent!.草稿.公开时间" class="yh-input" placeholder="公开时间（可选）" />
+</div>
+<div class="yh-edit-row">
+<input v-model="editingEvent!.草稿.参与组织" class="yh-input" placeholder="参与组织（可选，顿号分隔，可写 组织：角色）" />
+<input v-model="editingEvent!.草稿.前因" class="yh-input" placeholder="前因（可选，事件 id 顿号分隔）" />
+<input v-model="editingEvent!.草稿.后果" class="yh-input" placeholder="后果（可选，衍生事件 id 顿号分隔）" />
+</div>
+<div class="yh-edit-row">
+<input v-model="editingEvent!.草稿.源暗线" class="yh-input" placeholder="源暗线（可选，暗线标题/标识）" />
+<input v-model="editingEvent!.草稿.可复发" class="yh-input" placeholder="可复发（可选，是/否）" />
 </div>
 <div class="yh-edit-row"><input v-model="editingEvent!.草稿.代表人物" class="yh-input" placeholder="代表人物（头衔+名字，如 首席信息官·林素问）" /></div>
 <div class="yh-edit-row"><select v-model="editingEvent!.草稿.公开性" class="yh-input yh-select"><option v-for="s in 公开性选项" :key="s" :value="s">{{ s }}</option></select><input v-model="editingEvent!.草稿.下次判定时间" class="yh-input" placeholder="下次判定时间（可选，同世界时间格式）" /></div>

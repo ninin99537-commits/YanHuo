@@ -1,5 +1,5 @@
 import { klona } from 'klona';
-import type { Settings, WorldData, WorldEvent } from './schema';
+import type { Settings, WorldData, WorldEvent, WorldSeed } from './schema';
 import { 调用决策接口, type 决策答案项 } from '../共用/决策接口';
 import { 规范化事件字段 } from './世界字段表';
 
@@ -12,6 +12,7 @@ export interface 前置决策 {
   主角所在?: string;
   公共外溢?: 决策信号判定;
   曝光信号?: 决策信号判定;
+  暗线触发?: Array<{ 标题: string; 概率: number; 置信度: number }>;
   补充工作事件: string[];
   提示文本: string;
 }
@@ -21,6 +22,7 @@ export interface 前置决策参数 {
   主角所在?: string;
   地区名: readonly string[];
   非工作集事件: readonly WorldEvent[];
+  暗线?: readonly WorldSeed[];
 }
 export interface 合并指示 {
   新事件id: string;
@@ -34,7 +36,15 @@ export interface 质检命中 {
   事件标题: string;
   概率: number;
   置信度: number;
+  命中维度?: 质检维度[];
 }
+export type 质检维度 = 'scope' | 'leak' | 'grounding';
+const 质检维度表: readonly 质检维度[] = ['scope', 'leak', 'grounding'];
+const 质检维度名: Record<质检维度, string> = {
+  scope: '私事立项/无公共后果',
+  leak: '保密泄露',
+  grounding: '无依据编造/越界',
+};
 export interface 后置决策 {
   合并: 合并指示[];
   命中: 质检命中[];
@@ -142,6 +152,11 @@ export async function 执行前置决策(
 
   const 地区列表 = (Array.isArray(参数?.地区名) ? 参数.地区名 : []).map(文本).filter(Boolean);
   const 阈值 = 钳制阈值(settings);
+  const 暗线候选 = 开前置信号
+    ? (Array.isArray(参数?.暗线) ? 参数.暗线 : [])
+      .filter(s => s && (s.成熟度 === '酝酿' || s.成熟度 === '临近') && 文本(s.触发条件))
+      .slice(0, 6)
+    : [];
 
   const inputLines = [
     `【世界当前时间】${文本(参数?.世界时间) || '(未知)'}`,
@@ -154,6 +169,12 @@ export async function 执行前置决策(
       [`#${i}`, ev.id || '—', ev.标题 || '—', ev.组织 || '—', ev.地点 || '—', ev.阶段 || '—', ev.描述 || '—'].join('｜'),
     );
     inputLines.push(`【未进工作集的活跃事态（候选）】\n${candLines.join('\n')}`);
+  }
+  if (暗线候选.length > 0) {
+    const 线行 = 暗线候选.map((s, i) =>
+      [`#${i}`, s.标题 || '—', s.成熟度 || '—', s.指向 || '—', s.线索 || '—', `触发条件=${s.触发条件 || '—'}`].join('｜'),
+    );
+    inputLines.push(`【活跃暗线触发候选（酝酿/临近且带触发条件）】\n${线行.join('\n')}`);
   }
   const input = inputLines.join('\n');
 
@@ -199,8 +220,12 @@ export async function 执行前置决策(
       };
     }
   }
+  // 单次请求题数预算 15：先给暗线触发题预留额度，再按剩余名额追加 rel_i 题
+  const 预留暗线题 = 开前置信号 ? Math.min(暗线候选.length, 6) : 0;
+  const 补充名额 = Math.max(0, 15 - Object.keys(questions).length - 预留暗线题);
   if (开工作集补充) {
     非工作集.forEach((ev, i) => {
+      if (i >= 补充名额) return;
       questions[`rel_${i}`] = {
         type: 'noul',
         instructions: `判断【本轮正文】是否直接提及、推进或明确延续了【未进工作集的活跃事态（候选）】中的候选事态 #${i}（${ev.标题 || ev.id || `#${i}`}）。`,
@@ -211,6 +236,18 @@ export async function 执行前置决策(
       };
     });
   }
+  // 单次请求题数预算 15：暗线触发题排在既有题之后，剩余题额才用
+  const 暗线题额 = Math.min(暗线候选.length, Math.max(0, 15 - Object.keys(questions).length));
+  暗线候选.slice(0, 暗线题额).forEach((s, i) => {
+    questions[`seed_trig_${i}`] = {
+      type: 'noul',
+      instructions: `判断【本轮正文】是否无意或有意踩中了活跃暗线 #${i}「${s.标题 || s.线索 || '—'}」的导火索/触发条件（指向：${s.指向 || '—'}；触发条件：${s.触发条件 || '—'}）。`,
+      criteria: {
+        true_description: `正文明确写出或强烈暗示已触发该暗线的触发条件，事态可能因此转入正式事件`,
+        false_description: `正文未踩中该暗线的触发条件，或仅泛泛提及无关内容`,
+      },
+    };
+  });
 
   if (Object.keys(questions).length === 0) return null;
 
@@ -224,6 +261,7 @@ export async function 执行前置决策(
     let 主角所在置信度 = 0;
     let 公共外溢: 决策信号判定 | undefined;
     let 曝光信号: 决策信号判定 | undefined;
+    const 暗线触发: NonNullable<前置决策['暗线触发']> = [];
 
     if (开前置信号) {
       const aSpan = answers.time_span;
@@ -262,6 +300,11 @@ export async function 执行前置决策(
         }
       });
     }
+    暗线候选.slice(0, 暗线题额).forEach((s, i) => {
+      const hit = 解析Noul(answers[`seed_trig_${i}`], 阈值);
+      if (!hit?.是) return;
+      暗线触发.push({ 标题: 文本(s.标题) || 文本(s.线索) || `#${i}`, 概率: hit.概率, 置信度: hit.置信度 });
+    });
 
     const 提示行: string[] = [];
     if (开前置信号) {
@@ -272,6 +315,9 @@ export async function 执行前置决策(
       }
       if (主角所在) 提示行.push(`- 语义指向主角所在：${主角所在}（置信度 ${百分(主角所在置信度)}）`);
     }
+    for (const 项 of 暗线触发) {
+      提示行.push(`- 暗线触发信号：暗线「${项.标题}」可能已踩中导火索（概率 ${百分(项.概率)}，置信度 ${百分(项.置信度)}）`);
+    }
 
     return {
       ...(时间跨度 ? { 时间跨度 } : {}),
@@ -279,6 +325,7 @@ export async function 执行前置决策(
       ...(公共外溢 ? { 公共外溢 } : {}),
       ...(曝光信号 ? { 曝光信号 } : {}),
       补充工作事件,
+      ...(暗线触发.length > 0 ? { 暗线触发 } : {}),
       提示文本: 提示行.join('\n'),
     };
   } catch (err) {
@@ -362,7 +409,7 @@ export async function 执行后置决策(
   }
   const input = inputLines.join('\n\n');
 
-  const questions: Record<string, any> = {};
+  const 合并题: Record<string, any> = {};
   if (可去重) {
     const baseCriteria: Record<string, string> = {
       none: '与下列旧事件/暗线都不是同一件事或延续',
@@ -374,88 +421,187 @@ export async function 执行后置决策(
       baseCriteria[`s_${k}`] = `见【现有活跃暗线候选】s_${k}：${s.标题 || '—'}`;
     });
     新事件.forEach((ev, i) => {
-      questions[`merge_${i}`] = {
+      合并题[`merge_${i}`] = {
         type: 'choice',
         instructions: `判断新事件「${ev.标题}」（id=${ev.id || '无'}）是否是下列某条现有活跃事态的同一件事/延续，或是某条现有活跃暗线的兑现；都不是则选 none。`,
         criteria: baseCriteria,
       };
     });
   }
-  if (可质检) {
-    变化项.forEach((item, j) => {
-      questions[`bad_${j}`] = {
+
+  const 每题上限 = 15;
+  const 维度阈值: Record<质检维度, number> = {
+    scope: 阈值,
+    leak: 阈值,
+    // grounding 放宽（更难命中），避免误杀合理的世界自转推演
+    grounding: Math.min(0.98, 阈值 + 0.05),
+  };
+  const 造维度题 = (item: (typeof 变化项)[number], j: number, 维度: 质检维度): Record<string, any> => {
+    const 头 = `审查【本轮变化项】#${j}（${item.类型}｜${item.新.标题 || '—'}）`;
+    if (维度 === 'scope') {
+      return {
         type: 'noul',
-        instructions: `审查【本轮变化项】#${j}（${item.类型}｜${item.新.标题}），判断是否命中以下任一问题：①把主角个人日常/私人行为/室内在场戏立项为公共事件；②写入正文与旧档案都无依据的公共事实/人物/组织/数字；③把保密事件或保密组织内容写进公开字段；④无依据推进阶段、结束或补结束原因；⑤新事件没有改变任何组织/地区/公共处境。合理推断或旧档已有依据则判否。`,
+        instructions: `${头}：是否命中——把主角个人日常/私人行为/室内在场戏立项为公共事件，或该变化没有改变任何组织/地区/公共处境（无任何公共后果）？`,
         criteria: {
-          true_description: '存在上述①~⑤任一越界、无依据编造、保密泄露或将主角私事立项为公共事件的问题',
-          false_description: '属于合理推演或旧档已有依据，未命中上述任何问题',
+          true_description: '属于主角私事立项，或该变化对组织/地区/公共处境没有任何实际后果',
+          false_description: '属于有实际公共后果的世界自转，不是主角私事立项',
         },
       };
-    });
-  }
+    }
+    if (维度 === 'leak') {
+      return {
+        type: 'noul',
+        instructions: `${头}：是否命中——把保密事件或保密组织的保密内容写进了公开字段（公开性/公开描述/公开摘要等），造成泄露？`,
+        criteria: {
+          true_description: '把本应保密的动向/内容写进了会公开或可被公众看到的信息里',
+          false_description: '未把保密内容写进公开字段，或该信息本就已公开',
+        },
+      };
+    }
+    return {
+      type: 'noul',
+      instructions: `${头}：是否命中——写入正文与旧档案都无依据的公共事实/人物/组织/数字，或无依据推进阶段、结束或补结束原因？合理推断或旧档已有依据则判否。`,
+      criteria: {
+        true_description: '存在明显无依据的编造，或无依据地推进阶段/结案/补结束原因',
+        false_description: '属于合理推演或旧档、正文已有依据，未命中问题',
+      },
+    };
+  };
+  const 造粗筛题 = (item: (typeof 变化项)[number], j: number): Record<string, any> => ({
+    type: 'noul',
+    instructions: `审查【本轮变化项】#${j}（${item.类型}｜${item.新.标题 || '—'}），判断是否存在越界问题：①把主角个人日常/私人行为/室内在场戏立项为公共事件或无任何公共后果；②把保密事件/保密组织内容写进公开字段；③无依据编造公共事实/人物/组织/数字，或无依据推进阶段/结束。合理推断或旧档已有依据则判否。`,
+    criteria: {
+      true_description: '存在上述任一越界、无依据编造、保密泄露或主角私事立项问题',
+      false_description: '属于合理推演或旧档已有依据，未命中上述问题',
+    },
+  });
 
-  if (Object.keys(questions).length === 0) return null;
+  const 合并: 合并指示[] = [];
+  const 命中: 质检命中[] = [];
+  const 合并题数 = 可去重 ? 新事件.length : 0;
+  const 可单轮拆维 = 可质检 && 合并题数 + 变化项.length * 3 <= 每题上限;
+  if (Object.keys(合并题).length === 0 && !可质检) return null;
 
-  try {
+  const 问 = async (questions: Record<string, any>) => {
+    if (Object.keys(questions).length === 0) return null;
     const res = await 调用决策接口({ settings, input, questions, signal });
     if (!res || !res.answers || typeof res.answers !== 'object') return null;
-
-    const answers = res.answers;
-    const 合并: 合并指示[] = [];
-    if (可去重) {
-      新事件.forEach((ev, i) => {
-        const ans = answers[`merge_${i}`];
-        if (!ans || typeof ans !== 'object' || typeof ans.choice !== 'string') return;
-        if (!合法置信度(ans.confidence) || ans.confidence < 置信门槛) return;
-        const choice = ans.choice.trim();
-        const em = /^e_(\d+)$/.exec(choice);
-        if (em) {
-          const idx = Number(em[1]);
-          const target = 旧活跃[idx];
-          const key = target ? 事件键(target) : '';
-          if (key) {
-            合并.push({
-              新事件id: ev.id || '',
-              新事件标题: ev.标题,
-              目标类型: '事件',
-              目标键: key,
-              置信度: ans.confidence,
-            });
-          }
-          return;
+    return res;
+  };
+  const 解析合并 = (answers: Record<string, any>) => {
+    if (!可去重) return;
+    新事件.forEach((ev, i) => {
+      const ans = answers[`merge_${i}`];
+      if (!ans || typeof ans !== 'object' || typeof ans.choice !== 'string') return;
+      if (!合法置信度(ans.confidence) || ans.confidence < 置信门槛) return;
+      const choice = ans.choice.trim();
+      const em = /^e_(\d+)$/.exec(choice);
+      if (em) {
+        const idx = Number(em[1]);
+        const target = 旧活跃[idx];
+        const key = target ? 事件键(target) : '';
+        if (key) {
+          合并.push({
+            新事件id: ev.id || '',
+            新事件标题: ev.标题,
+            目标类型: '事件',
+            目标键: key,
+            置信度: ans.confidence,
+          });
         }
-        const sm = /^s_(\d+)$/.exec(choice);
-        if (sm) {
-          const idx = Number(sm[1]);
-          const seed = 旧暗线[idx];
-          const key = seed ? 文本(seed.标题) : '';
-          if (key) {
-            合并.push({
-              新事件id: ev.id || '',
-              新事件标题: ev.标题,
-              目标类型: '暗线',
-              目标键: key,
-              置信度: ans.confidence,
-            });
-          }
+        return;
+      }
+      const sm = /^s_(\d+)$/.exec(choice);
+      if (sm) {
+        const idx = Number(sm[1]);
+        const seed = 旧暗线[idx];
+        const key = seed ? 文本(seed.标题) : '';
+        if (key) {
+          合并.push({
+            新事件id: ev.id || '',
+            新事件标题: ev.标题,
+            目标类型: '暗线',
+            目标键: key,
+            置信度: ans.confidence,
+          });
         }
-      });
+      }
+    });
+  };
+  const 发合并题 = async (): Promise<boolean> => {
+    const 键们 = Object.keys(合并题);
+    if (键们.length === 0) return true;
+    for (let 起 = 0; 起 < 键们.length; 起 += 每题上限) {
+      const 块题: Record<string, any> = {};
+      键们.slice(起, 起 + 每题上限).forEach(k => { 块题[k] = 合并题[k]; });
+      const res = await 问(块题);
+      if (!res) return false;
+      解析合并(res.answers);
     }
+    return true;
+  };
+  const 收集维度 = (item: (typeof 变化项)[number], j: number, answers: Record<string, any>) => {
+    const 命中维度: 质检维度[] = [];
+    let 最强: 决策信号判定 | undefined;
+    质检维度表.forEach(维度 => {
+      const hit = 解析Noul(answers[`${维度}_${j}`], 维度阈值[维度]);
+      if (!hit?.是) return;
+      命中维度.push(维度);
+      if (!最强 || hit.概率 > 最强.概率) 最强 = hit;
+    });
+    if (命中维度.length === 0 || !最强) return;
+    命中.push({
+      事件id: item.新.id || '',
+      事件标题: item.新.标题,
+      概率: 最强.概率,
+      置信度: 最强.置信度,
+      命中维度,
+    });
+  };
 
-    const 命中: 质检命中[] = [];
-    if (可质检) {
+  try {
+    if (可单轮拆维) {
+      const 题集: Record<string, any> = { ...合并题 };
       变化项.forEach((item, j) => {
-        const hit = 解析Noul(answers[`bad_${j}`], 阈值);
-        if (!hit?.是) return;
-        命中.push({
-          事件id: item.新.id || '',
-          事件标题: item.新.标题,
-          概率: hit.概率,
-          置信度: hit.置信度,
-        });
+        质检维度表.forEach(维度 => { 题集[`${维度}_${j}`] = 造维度题(item, j, 维度); });
       });
+      const res = await 问(题集);
+      if (!res) return null;
+      解析合并(res.answers);
+      变化项.forEach((item, j) => 收集维度(item, j, res.answers));
+      return { 合并, 命中 };
+    }
+    if (!可质检) {
+      if (!(await 发合并题())) return null;
+      return { 合并, 命中 };
     }
 
+    // 题数超出单请求预算：先只发合并题（可去重时），再粗筛，命中项才做维度定位
+    if (可去重 && Object.keys(合并题).length > 0) {
+      if (!(await 发合并题())) return null;
+    }
+    const 粗筛命中索引: number[] = [];
+    for (let 起 = 0; 起 < 变化项.length; 起 += 每题上限) {
+      const 块 = 变化项.slice(起, 起 + 每题上限);
+      const 题集: Record<string, any> = {};
+      块.forEach((item, k) => { 题集[`bad_${起 + k}`] = 造粗筛题(item, 起 + k); });
+      const res = await 问(题集);
+      if (!res) continue;
+      块.forEach((_, k) => {
+        const hit = 解析Noul(res.answers[`bad_${起 + k}`], 阈值);
+        if (hit?.是) 粗筛命中索引.push(起 + k);
+      });
+    }
+    for (let 起 = 0; 起 < 粗筛命中索引.length; 起 += 5) {
+      const 索引块 = 粗筛命中索引.slice(起, 起 + 5);
+      const 题集: Record<string, any> = {};
+      索引块.forEach(j => {
+        质检维度表.forEach(维度 => { 题集[`${维度}_${j}`] = 造维度题(变化项[j], j, 维度); });
+      });
+      const res = await 问(题集);
+      if (!res) continue;
+      索引块.forEach(j => 收集维度(变化项[j], j, res.answers));
+    }
     return { 合并, 命中 };
   } catch (err) {
     console.warn('[烟火·决策模型] 后置决策调用异常，已降级跳过:', err);
@@ -555,7 +701,10 @@ export function 应用后置决策(
     const 标题 = 当前.标题 || h标题 || hid;
     const 概率串 = typeof h.概率 === 'number' && Number.isFinite(h.概率) ? 百分(h.概率) : '—';
     const 置信串 = 合法置信度(h.置信度) ? 百分(h.置信度) : '—';
-    备注.push(`语义质检疑似命中「${标题}」（概率${概率串}，置信度${置信串}）`);
+    const 维度串 = Array.isArray(h.命中维度) && h.命中维度.length > 0
+      ? `，维度：${h.命中维度.map(d => 质检维度名[d] ?? d).join('+')}`
+      : '';
+    备注.push(`语义质检疑似命中「${标题}」（概率${概率串}，置信度${置信串}${维度串}）`);
 
     if (处置 === '回退命中') {
       const 旧版 = [...旧活跃, ...旧已结束].find(e => (curKey && 事件键(e) === curKey) || 匹配(e));

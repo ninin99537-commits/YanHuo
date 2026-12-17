@@ -582,7 +582,7 @@ const 世界档案段 = computed(() => [
 <div class="yh-set-col">
 <h3 class="yh-col-title">决策模型（可选 · Gemini Decisions）</h3>
 <div class="yh-toggles">
-<label class="yh-toggle"><input v-model="settings.决策.启用" type="checkbox" /><span class="yh-toggle-track"></span><span class="yh-toggle-text">启用决策模型<em>可选语义增强层：前置信号/工作集补充与后置语义去重/质检；失败静默降级不阻断推进</em></span></label>
+<label class="yh-toggle"><input v-model="settings.决策.启用" type="checkbox" /><span class="yh-toggle-track"></span><span class="yh-toggle-text">启用决策模型<em>可选语义增强层：前置信号/暗线触发/工作集补充与后置语义去重/质检拆维；失败静默降级不阻断推进</em></span></label>
 </div>
 <label class="yh-field"><span class="yh-field-label">决策接口地址</span><input v-model="settings.决策.地址" type="text" class="yh-input" placeholder="https://generativelanguage.googleapis.com/v1beta/decisions" /></label>
 <label class="yh-field"><span class="yh-field-label">API 密钥池（已识别 {{ 决策密钥数 }} 个）</span><textarea v-model="settings.决策.密钥" class="yh-input yh-textarea" rows="3" placeholder="一行一个 API Key，支持逗号/分号分隔，# 开头为注释&#10;AIzaSy…"></textarea><span class="yh-field-hint">支持多 Key 换行/逗号/分号分隔，# 开头为注释；自动轮询均摊额度，遇限流/鉴权错误冷却切换</span></label>

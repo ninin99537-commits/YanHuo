@@ -196,6 +196,7 @@ export async function updateWorld(force = false): Promise<推进结果> {
           正文: input.reply, 世界时间: data.世界.时间, 主角所在: data.世界.主角所在,
           地区名: Object.keys(data.地区 ?? {}),
           非工作集事件: data.事件.filter(ev => !workEvents.includes(ev.id || ev.标题)),
+          暗线: data.暗线,
         }, signal);
         if (前置?.补充工作事件?.length) {
           const 有效 = new Set(data.事件.map(ev => ev.id || ev.标题));

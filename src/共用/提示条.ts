@@ -119,6 +119,11 @@ export interface 提示条配置 {
   通知状态?: (事件: 提示条状态事件) => void;
   /** 外观覆盖(不传 = 逐字保持重构前样式) */
   外观?: 提示条外观;
+  /**
+   * 顶层窗口（原生 SillyTavern 扩展在酒馆主页面里跑）时允许画在当前 document。
+   * 默认 false：酒馆助手脚本 iframe 里取不到父文档就静默，保持旧行为；原生扩展的 toast 配置显式传 true。
+   */
+  允许顶层?: boolean;
 }
 
 /** 建提示条 的出口: 四个提示出口 + 配色下发 + 锚点下发 + 面板开合闸门 */
@@ -143,10 +148,11 @@ const 停留时长: Record<ToastType, number> = { success: 3400, info: 3400, war
 
 const 默认堆栈层序 = 2147482998;
 
-/** 取酒馆父文档: 顶层窗口或跨域时 null(调用方据此静默不显示) */
-function 取父文档(): Document | null {
+/** 取提示条要画到的文档: 酒馆助手 iframe 用父文档；原生扩展允许顶层时用当前文档 */
+function 取父文档(允许顶层 = false): Document | null {
   try {
-    return window.parent !== window ? window.parent.document : null;
+    if (window.parent !== window) return window.parent.document;
+    return 允许顶层 ? window.document : null;
   } catch {
     return null;
   }
@@ -154,6 +160,7 @@ function 取父文档(): Document | null {
 
 export function 建提示条(配置: 提示条配置): 提示条出口 {
   const { 前缀, 配色变量, 配色兜底, 严重度色, 球半径, 兜底锚点, 放行 } = 配置;
+  const 允许顶层 = 配置.允许顶层 === true;
   const 堆栈层序 = 配置.堆栈层序 ?? 默认堆栈层序;
   const 外观 = 配置.外观 ?? {};
   const 圆角 = 外观.圆角 ?? 12;
@@ -345,7 +352,7 @@ export function 建提示条(配置: 提示条配置): 提示条出口 {
 
   /** 撤掉屏幕上现有的所有条(不留退场动画: 面板要开了, 越干脆越好) */
   function 撤掉屏幕上的条() {
-    const doc = 取父文档();
+    const doc = 取父文档(允许顶层);
     const stack = doc?.getElementById(`${前缀}-toast-stack`);
     if (!stack) return;
     for (const el of [...stack.children] as HTMLElement[]) el.remove();
@@ -375,7 +382,7 @@ export function 建提示条(配置: 提示条配置): 提示条出口 {
       if (暂存.length > 暂存上限) 暂存.shift();
       return;
     }
-    const doc = 取父文档();
+    const doc = 取父文档(允许顶层);
     if (!doc) return;
     确保样式(doc);
     const stack = 确保堆栈(doc);
@@ -419,7 +426,7 @@ export function 建提示条(配置: 提示条配置): 提示条出口 {
 
   /** 悬浮球界面把面板主题色写给弹窗容器(两个 iframe 上下文经 DOM 共享), 浅色/深色跟随面板 */
   function setToastColors(colors: 提示条配色): void {
-    const doc = 取父文档();
+    const doc = 取父文档(允许顶层);
     if (!doc) return;
     const stack = 确保堆栈(doc);
     for (const [键, 变量] of Object.entries(配色变量) as [配色键, string][]) {
@@ -429,7 +436,7 @@ export function 建提示条(配置: 提示条配置): 提示条出口 {
   }
 
   /** 悬浮球界面在球移动/初始化时调用, 让弹窗跟随球的位置 */  function setToastAnchor(x: number, y: number): void {
-    const doc = 取父文档();
+    const doc = 取父文档(允许顶层);
     if (!doc) return;
     let marker = doc.getElementById(锚点ID);
     if (!marker) {

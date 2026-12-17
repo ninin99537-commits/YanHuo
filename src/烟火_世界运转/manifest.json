@@ -1,0 +1,12 @@
+{
+  "display_name": "烟火 · 世界运转",
+  "loading_order": 210,
+  "requires": [],
+  "optional": [],
+  "js": "index.js",
+  "author": "ninin99537-commits",
+  "version": "2.10.1",
+  "homePage": "https://github.com/ninin99537-commits/YanHuo",
+  "auto_update": false,
+  "minimum_client_version": "1.12.0"
+}

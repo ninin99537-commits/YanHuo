@@ -9,7 +9,11 @@ const SRCDOC = `<!DOCTYPE html><html><head><style>*,*::before,*::after{box-sizin
 function copyStylesTo(nestedDoc: Document) {
   const existing = new Set([...nestedDoc.head.querySelectorAll('style')].map(s => s.textContent));
   document.head.querySelectorAll('style').forEach(s => {
-    if (s.textContent && !existing.has(s.textContent)) nestedDoc.head.appendChild(s.cloneNode(true));
+    const 文本 = s.textContent ?? '';
+    if (!文本 || existing.has(文本)) return;
+    // 原生扩展与酒馆共用同一个 document.head：只搬烟火自己的样式，别把别的扩展/酒馆主题样式搬进面板 iframe。
+    const 是烟火样式 = s.id.startsWith('yh-') || 文本.includes('.yh-') || 文本.includes('yhToast');
+    if (是烟火样式) nestedDoc.head.appendChild(s.cloneNode(true));
   });
 }
 
@@ -39,5 +43,16 @@ $(() => {
     window.setTimeout(() => copyStylesTo(nestedDoc), 300);
     window.setTimeout(() => copyStylesTo(nestedDoc), 1200);
   });
-  $(window).on('pagehide', () => { app.unmount(); $app.remove(); });
+  $(window).on('pagehide', () => {
+    app.unmount();
+    $app.remove();
+    const 文档们 = new Set<Document>([document]);
+    try { if (window.parent !== window) 文档们.add(window.parent.document); } catch { /* 忽略跨域父文档 */ }
+    for (const doc of 文档们) {
+      try {
+        doc.getElementById('yh-orb-force-style')?.remove();
+        ['yh-toast-style', 'yh-toast-stack', 'yh-toast-anchor'].forEach(id => doc.getElementById(id)?.remove());
+      } catch { /* 忽略清理异常 */ }
+    }
+  });
 });

@@ -2,6 +2,8 @@
   "scripts": {
     "build:dev": "webpack --mode development",
     "build": "webpack --mode production",
+    "install:bifang": "node tools/install-bifang-extension.mjs",
+    "install:yanhuo": "node tools/install-yanhuo-extension.mjs",
     "watch": "webpack --mode development --watch --progress",
     "serve": "node tools/static-server.mjs",
     "dev": "node tools/dev.mjs",

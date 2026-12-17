@@ -65,6 +65,7 @@ export function 剥元信息前缀(文本: string): string {
  */
 export function 去信封(文本: string): string {
   const 去元 = 剥元信息前缀(文本);
+  if (去元.trimStart().startsWith('{')) return 去元;
   let 命中 = 信封.exec(去元);
   if (!命中) return 去元;
   let 余下 = 去元.slice(命中.index + 命中[0].length);

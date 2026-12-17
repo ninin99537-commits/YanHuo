@@ -431,13 +431,13 @@ function evalCond(expr: string, ctx: 求值上下文): boolean | null {
                 pos += pm[0].length + qm[0].length;
                 return evaluateLeaf('sql:' + qm[1], ctx);
             }
-            const lm = afterPrefix.match(/^[^&!,()]+/);
+            const lm = afterPrefix.match(/^(?:[^&!,()]|!(?==))+/);
             if (!lm)
                 return null;
             pos += pm[0].length + lm[0].length;
             return evaluateLeaf(pm[0] + lm[0], ctx);
         }
-        const lm = rest.match(/^[^&!,()]+/);
+        const lm = rest.match(/^(?:[^&!,()]|!(?==))+/);
         if (!lm)
             return null;
         pos += lm[0].length;

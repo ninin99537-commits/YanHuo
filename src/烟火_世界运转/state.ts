@@ -154,17 +154,31 @@ export const useConsoleStore = defineStore('yanhuo-console', () => {
   return { lines, record, clear: () => { lines.value = []; } };
 });
 
+let 已接管控制台: Array<{ type: 'log' | 'warn' | 'error' | 'info'; original: (...args: unknown[]) => void; wrapper: (...args: unknown[]) => void }> = [];
+
 export function captureConsole() {
+  if (已接管控制台.length > 0) return;
   try {
     const store = useConsoleStore();
     for (const type of ['log', 'warn', 'error', 'info'] as const) {
       const orig = console[type];
-      console[type] = (...args: unknown[]) => {
+      const wrapper = (...args: unknown[]) => {
         try { store.record(type, ...args); } catch { /* ignore */ }
         return orig.apply(console, args);
       };
+      console[type] = wrapper;
+      已接管控制台.push({ type, original: orig, wrapper });
     }
   } catch { /* ignore */ }
+}
+
+export function restoreConsole() {
+  for (const { type, original, wrapper } of 已接管控制台) {
+    try {
+      if (console[type] === wrapper) console[type] = original;
+    } catch { /* ignore */ }
+  }
+  已接管控制台 = [];
 }
 
 export const useUpdatingStore = defineStore('yanhuo-updating', () => {

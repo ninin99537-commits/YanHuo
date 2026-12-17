@@ -1,7 +1,7 @@
 import { setActivePinia } from 'pinia';
 import { pinia } from './pinia';
 import { getSettings } from './settings';
-import { captureConsole, STORAGE_KEY, useDebugStore, useStateStore } from './state';
+import { captureConsole, restoreConsole, STORAGE_KEY, useDebugStore, useStateStore } from './state';
 import { updateWorld, 取消世界推进, 当前推进锚点, 切分支应忽略 } from './update';
 import { syncWorldbookEntry } from './inject';
 import { useHost } from './host';
@@ -22,6 +22,13 @@ let pendingLatest = false;
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let tickTimer: ReturnType<typeof setTimeout> | null = null;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let bootTimer: ReturnType<typeof setTimeout> | null = null;
+const eventDisposers: Array<() => void> = [];
+
+function registerDisposer(handle: unknown) {
+  if (typeof handle === 'function') eventDisposers.push(handle as () => void);
+  else if (handle && typeof (handle as { stop?: unknown }).stop === 'function') eventDisposers.push(() => (handle as { stop: () => void }).stop());
+}
 
 function clearPendingRefresh() {
   if (refreshTimer) clearTimeout(refreshTimer);
@@ -128,15 +135,15 @@ async function handleMessageReceived(message_id: number) {
 }
 
 $(() => {
-  useHost().events.onMessageReceived((message_id: number) => {
+  registerDisposer(useHost().events.onMessageReceived((message_id: number) => {
     clearPendingTick();
     const ticket = epoch;
     tickTimer = setTimeout(() => {
       tickTimer = null;
       if (ticket === epoch) handleMessageReceived(message_id).catch(e => console.error('[烟火] 消息处理失败:', e));
     }, 1800);
-  });
-  useHost().events.onMessageDeleted(() => {
+  }));
+  registerDisposer(useHost().events.onMessageDeleted(() => {
     invalidateWork();
     clearPendingRefresh();
     const ticket = epoch;
@@ -144,21 +151,22 @@ $(() => {
       refreshTimer = null;
       if (ticket === epoch) refreshAfterFloorChange();
     }, 2000);
-  });
-  useHost().events.onMessageSwiped((messageId?: number) => {
+  }));
+  registerDisposer(useHost().events.onMessageSwiped((messageId?: number) => {
     let lastId = -1;
     try { lastId = useHost().chat.lastMessageId(); } catch { /* ignore */ }
     if (切分支应忽略(messageId, { activeAnchor: 当前推进锚点(), loadedAnchor: useStateStore().data.锚点楼层, slowStep: getSettings().运转.慢一步, lastMessageId: lastId })) return;
     clearPendingRefresh();
     refreshAfterFloorChange();
-  });
+  }));
   let lastChatId: string | null = null;
   try { lastChatId = useHost().chat.currentChatId(); } catch { /* ignore */ }
   useDebugStore().恢复();
-  useHost().events.onChatChanged((newChatId: string) => {
+  registerDisposer(useHost().events.onChatChanged((newChatId: string) => {
     if (lastChatId !== newChatId) { lastChatId = newChatId; handleChatChanged(); }
-  });
-  setTimeout(() => {
+  }));
+  bootTimer = setTimeout(() => {
+    bootTimer = null;
     try {
       const store = useStateStore();
       const meta = useHost().vars.get({ type: 'chat' })?.[STORAGE_KEY];
@@ -168,4 +176,14 @@ $(() => {
     } catch { /* ignore */ }
   }, 3000);
   console.info(`[烟火] 世界运转系统已加载 ${版本标签()}`);
+});
+
+$(window).on('pagehide', () => {
+  if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; }
+  clearPendingRefresh();
+  try { invalidateWork(); } catch { clearPendingTick(); clearPendingRetry(); }
+  while (eventDisposers.length > 0) {
+    try { eventDisposers.pop()?.(); } catch { /* ignore */ }
+  }
+  restoreConsole();
 });

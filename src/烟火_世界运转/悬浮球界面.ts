@@ -30,14 +30,32 @@ $(() => {
       pointerEvents: 'none', zIndex: String(层序.球iframe),
     })
     .appendTo('body');
+  const styleCopyTimers: Array<ReturnType<typeof window.setTimeout>> = [];
+  const clearStyleCopyTimers = () => {
+    while (styleCopyTimers.length > 0) window.clearTimeout(styleCopyTimers.pop());
+  };
   $app.on('load', () => {
     const nestedDoc = ($app[0] as HTMLIFrameElement).contentDocument;
     if (!nestedDoc) return;
     copyStylesTo(nestedDoc);
     app.mount(nestedDoc.body);
     $app[0].style.pointerEvents = 'auto';
-    window.setTimeout(() => copyStylesTo(nestedDoc), 300);
-    window.setTimeout(() => copyStylesTo(nestedDoc), 1200);
+    clearStyleCopyTimers();
+    styleCopyTimers.push(
+      window.setTimeout(() => copyStylesTo(nestedDoc), 300),
+      window.setTimeout(() => copyStylesTo(nestedDoc), 1200),
+    );
   });
-  $(window).on('pagehide', () => { app.unmount(); $app.remove(); });
+  $(window).on('pagehide', () => {
+    clearStyleCopyTimers();
+    app.unmount();
+    $app.remove();
+    document.getElementById('yh-orb-force-style')?.remove();
+    try {
+      const pdoc = window.parent !== window ? window.parent.document : null;
+      if (pdoc) {
+        ['yh-toast-style', 'yh-toast-stack', 'yh-toast-anchor'].forEach(id => pdoc.getElementById(id)?.remove());
+      }
+    } catch { /* 忽略父文档清理异常 */ }
+  });
 });

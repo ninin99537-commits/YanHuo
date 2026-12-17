@@ -123,7 +123,7 @@ function 了结只读文本(world: WorldData, 提及: string): string {
   const now = 解析日期(world.世界.时间)?.天;
   let skipped = 0;
   const rows = (world.已结束 ?? []).flatMap(ev => {
-    const d = 解析日期(ev.时间)?.天;
+    const d = 解析日期(ev.结束时间 ?? ev.时间)?.天;
     if (now != null && d != null && (now - d) / 86400000 > 了结注入窗口天数 && !被提及(提及, ev.id, ev.标题)) { skipped++; return []; }
     return [`${ev.id || '(无id)'} ${ev.标题}${ev.结束原因 ? `：${ev.结束原因}` : ''}`];
   });

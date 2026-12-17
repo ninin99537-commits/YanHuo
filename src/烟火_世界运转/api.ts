@@ -60,8 +60,13 @@ export async function fetchModelList(apiOverride?: Pick<ApiConfig, '地址' | '�
   if (!base) throw Error('请先填写接口地址');
   if ((src.直连 ?? true) && !直连降级) {
     let res: Response | null = null;
-    try { res = await fetch(`${base}/models`, { headers: 直连请求头(src.密钥) }); }
-    catch (e) { if (是连不上(e)) 标记直连降级(e); else throw Error('无法连接到接口地址, 请检查地址是否正确、或该接口是否允许浏览器跨域(CORS)', { cause: e }); }
+    const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 30_000);
+    try { res = await fetch(`${base}/models`, { headers: 直连请求头(src.密钥), signal: ctrl.signal }); }
+    catch (e) {
+      if (e instanceof Error && e.name === 'AbortError') throw Error('获取模型列表超时(30 秒)，请检查接口地址或网络状态', { cause: e });
+      if (是连不上(e)) 标记直连降级(e);
+      else throw Error('无法连接到接口地址, 请检查地址是否正确、或该接口是否允许浏览器跨域(CORS)', { cause: e });
+    } finally { clearTimeout(timer); }
     if (res) {
       if (!res.ok) throw Error(`获取模型列表失败 (${可读错误(res.status, await res.text())})`);
       return ((await res.json())?.data ?? []).map((m: any) => (typeof m === 'string' ? m : m?.id)).filter((id: any): id is string => typeof id === 'string' && id.length > 0);
@@ -145,15 +150,21 @@ async function 直连请求(p: { base: string; 密钥: string; 模型: string; �
     if (p.流式) {
       if (!res.body) throw Error('接口不支持流式响应(body 为空), 请关闭「流式输出」后重试');
       const reader = res.body.getReader(), dec = new TextDecoder();
-      let content = '', reasoning = '', buf = '';
+      let content = '', reasoning = '', buf = '', streamErr = '';
       const parseEvent = (raw: string) => {
         const d = raw.split(/\r?\n/).filter(l => l.startsWith('data:')).map(l => l.slice(5).replace(/^ /, '')).join('\n').trim();
         if (!d || d === '[DONE]') return;
-        try {
-          const delta = JSON.parse(d)?.choices?.[0]?.delta ?? {};
-          if (typeof delta.content === 'string') content += delta.content;
-          if (typeof delta.reasoning_content === 'string') reasoning += delta.reasoning_content;
-        } catch { /* ignore */ }
+        let obj: any;
+        try { obj = JSON.parse(d); } catch { return; }
+        if (obj?.error) {
+          const m = String(typeof obj.error === 'string' ? obj.error : obj.error?.message ?? JSON.stringify(obj.error));
+          streamErr = `接口返回错误: ${m.slice(0, 300)}${policyHint(m)}`;
+          return;
+        }
+        const delta = obj?.choices?.[0]?.delta ?? {};
+        if (typeof delta.content === 'string') content += delta.content;
+        const r = typeof delta.reasoning_content === 'string' ? delta.reasoning_content : typeof delta.reasoning === 'string' ? delta.reasoning : '';
+        if (r) reasoning += r;
       };
       try {
         for (;;) {
@@ -165,10 +176,14 @@ async function 直连请求(p: { base: string; 密钥: string; 模型: string; �
         buf += dec.decode();
         if (buf.trim()) parseEvent(buf);
       } catch (e) { return failAbort(e); }
+      if (streamErr) throw Error(streamErr);
       if (!content) throw Error(reasoning.length ? `响应中没有找到有效的正文内容。模型只返回了推理内容(${reasoning.length} 字)而没有正文, 通常是「最大输出Token」被推理占满, 请调大。` : `响应中没有找到有效的正文内容(${reqCtx({ 模型: p.模型, 最大token: p.最大token, 流式: p.流式 }, '直连')})。请检查模型名是否正确、是否支持当前参数。`);
       return content;
     }
-    const data = await res.json();
+    const rawBody = await res.text();
+    let data: any;
+    try { data = JSON.parse(rawBody); }
+    catch (e) { throw Error(`接口返回了非 JSON 响应 (HTTP ${res.status}): ${rawBody.slice(0, 200) || '(空)'}`, { cause: e }); }
     if (data?.error) { const m = String(typeof data.error === 'string' ? data.error : data.error?.message ?? JSON.stringify(data.error)); throw Error(`接口返回错误: ${m.slice(0, 300)}${policyHint(m)}`); }
     const content = 取正文(data?.choices?.[0]);
     if (!content) throw Error(`响应中没有找到有效的正文内容。${空正文说明(data?.choices?.[0], data)}`);

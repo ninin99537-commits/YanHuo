@@ -45,6 +45,9 @@ export function 使用推进弹条(依赖: 推进弹条依赖, 宿主: 弹条宿
     if (vw < 700) {
       el.style.whiteSpace = 'normal';
       el.style.maxWidth = `${Math.min(240, vw - 96)}px`;
+    } else {
+      el.style.whiteSpace = 'nowrap';
+      el.style.maxWidth = '';
     }
     const w = el.offsetWidth || 160;
     const h = el.offsetHeight || 32;
@@ -79,7 +82,7 @@ export function 使用推进弹条(依赖: 推进弹条依赖, 宿主: 弹条宿
     const el = parentDoc.createElement('div');
     el.dataset.yhPill = '1';
     el.style.cssText =
-      'position:fixed;top:0;left:0;display:flex;align-items:center;gap:8px;height:36px;padding:0 6px 0 13px;border-radius:999px;' +
+      'position:fixed;top:0;left:0;display:flex;align-items:center;gap:8px;min-height:36px;padding:6px 6px 6px 13px;border-radius:999px;' +
       `background:var(--yh-toast-bg,${弹窗兜底配色.bg});border:1px solid color-mix(in srgb,${强调} 42%,transparent);color:var(--yh-toast-text,${弹窗兜底配色.text});` +
       `font:13px/1.4 ${深色.sans};box-shadow:0 12px 30px rgba(0,0,0,.32),inset 0 1px 0 rgba(255,244,228,.08);z-index:${层序.更新弹条};cursor:pointer;white-space:nowrap;transform-origin:left center;animation:yhPillIn .22s cubic-bezier(.22,1,.36,1);`;
     const keyframes = parentDoc.createElement('style');

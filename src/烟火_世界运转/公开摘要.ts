@@ -1,6 +1,6 @@
 import type { Settings, WorldData, WorldEvent, 传讯速度 } from './schema';
 import { 取运转策略 } from './运转策略';
-import { 已达时刻, 已过时刻, 解析日期 } from './时间校验';
+import { 已达时刻, 已过时刻, 清洗24点, 解析日期 } from './时间校验';
 import { 事件层, 取层, 该注入 } from './世界字段表';
 import { 属于本地, 判传播, 推算所闻, type 所闻 } from './传播';
 
@@ -16,7 +16,6 @@ const 一次性周期式 = /^(?:一次性|单次|一次|仅一次|仅此一次|�
 const 关键词占位词 = new Set(['未知', '不详', '不明', '无', '暂无', '待定', '无名', '佚名']);
 const 群体泛称式 = /(?:举子|士子|书生|百姓|民众|群众|商客|客商|商贩|市民|居民|村民|工人|学生|员工|巡卒|捕快|差役|衙役|士兵|守军|卫兵|路人|众人|群臣)$/;
 
-const 清洗24点 = (v: string) => v.replace(/(^|[\s·T日号])24:00(?=[^\d]|$)/g, '$123:59');
 const 事件键 = (e: WorldEvent) => e.id || e.标题;
 const 距今天数 = (t: string | undefined, now: number | undefined): number | null => { const d = 解析日期(t)?.天; return now == null || d == null ? null : Math.round((now - d) / 一日毫秒); };
 const 渠道标注词 = (w: 所闻): '公告' | '业内' | '传言' => (w.渠道性质 === '公告' ? '公告' : w.渠道性质 === '业内' ? '业内' : '传言');
@@ -224,7 +223,7 @@ export function 构建绿灯条目(data: WorldData, settings: Settings, 主角�
   for (const [name, f] of Object.entries(data.组织 ?? {})) {
     const k = name.trim();
     if (!k || !f || f.公开性 === '保密') continue;
-    const body = 字段行(['目标', '动向', '负责人', '覆盖范围', '外部关系'], f as unknown as Record<string, unknown>);
+    const body = 字段行(['目标', '现状', '实力', '动向', '负责人', '所在地区', '覆盖范围', '外部关系'], f as unknown as Record<string, unknown>);
     if (body) out.push({ 角色: '组织', 键: k, 显示名: k, 关键词: 提取组织关键词(k, f.负责人 ?? '', f.别名 ?? ''), 内容: `[烟火 · 组织档案]\n组织：${k}\n${body}` });
   }
   const rCols = [...(取层('地区').注入列 ?? []), '邻近地区'], allRegions = Object.keys(data.地区 ?? {}).map(k => k.trim()).filter(Boolean);
@@ -252,7 +251,7 @@ export function 构建绿灯条目(data: WorldData, settings: Settings, 主角�
     }
   }
   for (const e of data.已结束 ?? []) {
-    const k = 事件键(e), title = String(e.标题 ?? '').trim(), days = 距今天数(e.时间, 今);
+    const k = 事件键(e), title = String(e.标题 ?? '').trim(), days = 距今天数(e.结束时间 ?? e.时间, 今);
     if (e.公开性 !== '公开' || !e.结束原因 || blueEnded.has(k) || !title || (days != null && days > 了结注入窗口天数)) continue;
     if (判定.生效) { const w = 推算所闻(e, 判定.上下文!); if (!w.到达 || !w.最新) continue; }
     const kw = 去重词([title, ...提取负责人关键词(e.代表人物 ?? '')]), tm = String(e.时间 ?? '').trim();

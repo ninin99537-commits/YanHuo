@@ -1,10 +1,10 @@
 import { klona } from 'klona';
 import { useHost } from './host';
-import type { EventEvolution, WorldArchivedFaction, WorldArchivedTrend, WorldData, WorldEvent, WorldFaction, WorldMetric, WorldOccasion, WorldRegion, WorldSeed, WorldTrend } from './schema';
-import { 判定结果表, 是世界历法, 是传讯速度, 迁移旧键名, type 传讯速度 } from './schema';
+import { 判定结果表, 安全键名, 是世界历法, 是传讯速度, 是对象, 迁移旧键名, type 传讯速度, type EventEvolution, type WorldArchivedFaction, type WorldArchivedTrend, type WorldData, type WorldEvent, type WorldFaction, type WorldMetric, type WorldOccasion, type WorldRegion, type WorldSeed, type WorldTrend } from './schema';
 import { getSettings } from './settings';
 import { toastError } from './toast';
 import { 取层, 规范化事件字段, 规范化条目 } from './世界字段表';
+import { 清洗24点 } from './时间校验';
 import { 取最新有效, type 快照存储 } from '../共用/楼层快照';
 
 export const STORAGE_KEY = '烟火';
@@ -13,12 +13,7 @@ export const SNAPSHOT_LIMIT = 10;
 export const ARCHIVE_KEY = '烟火_归档';
 
 type 归档池 = Record<string, unknown>;
-const 清洗24点 = (s: string) => s.replace(/(^|[\s·T日号])24:00(?=[^\d]|$)/g, '$123:59');
-const 是对象 = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
-/** 快照里的数值只收有限数：NaN / Infinity / 非数字一律回 0，绝不让 "NaN" 或 Infinity 进存档 */
 const 有限数 = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
-/** 对象键安全：非空且不是 __proto__ / constructor / prototype（这三个当键名赋值会改原型或撞内置） */
-const 安全键名 = (k: unknown): k is string => typeof k === 'string' && k.trim().length > 0 && k !== '__proto__' && k !== 'constructor' && k !== 'prototype';
 const 稳定串 = (v: unknown): string => Array.isArray(v) ? `[${v.map(稳定串).join(',')}]`
   : v && typeof v === 'object' ? `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${稳定串((v as Record<string, unknown>)[k])}`).join(',')}}`
   : JSON.stringify(v ?? null);
@@ -47,10 +42,7 @@ export function 入池(前缀: string, 条目们: readonly unknown[], 池: 归�
   const 引用: string[] = [], 新增: 归档池 = {};
   for (const item of 条目们) {
     const ser = 稳定串(item), id = 归档身份键(前缀, item);
-    // 键里带内容指纹：归档池**只增不改** —— 任何已有条目都不会被原地覆盖（旧快照引用的老格式键照旧可读，不做 GC）
     const root = id ? `${id}:${指纹(ser)}` : `${前缀}${指纹(ser)}`;
-    // root 键已含内容指纹：命中即视为同内容复用，不再对旧条目重算 稳定串(cur)（那会让每轮 O(总归档)）。
-    // 指纹是 64 位，同键不同内容只可能是哈希碰撞 —— 那时按"同内容复用"处理（已有条目不会被覆盖，代价是这一条不另存副本）
     const 已占 = Object.prototype.hasOwnProperty.call(新增, root) || Object.prototype.hasOwnProperty.call(池, root);
     if (!已占) 新增[root] = klona(item);
     if (!引用.includes(root)) 引用.push(root);
@@ -58,11 +50,9 @@ export function 入池(前缀: string, 条目们: readonly unknown[], 池: 归�
   return { 引用, 新增 };
 }
 
-/** 归档池读取失败标记：loadData 读/解析失败时置真，下一次成功读取清零；置真期间拒绝写快照（防止拿空池继续写、覆盖已有状态） */
 let 存档读取失败 = false;
 
 export function 读归档池(): 归档池 {
-  // 读取失败直接抛给上层（loadData 置标记、writeStateSnapshot 拒写），不再静默返回 {}
   const 池 = useHost().vars.get({ type: 'chat' })?.[ARCHIVE_KEY];
   if (池 == null) return {}; // 根本没有归档键 = 新存档，正常
   if (!是对象(池)) throw Error('[烟火] 归档池结构损坏');
@@ -178,7 +168,6 @@ function 重建事件(list: unknown[]): WorldEvent[] {
   return out;
 }
 
-/** 层表里没登记、但要随快照原样往返的脚本维护时间戳（已登记的由 规范化条目 带出，这里只补漏） */
 const 带时间戳 = <T extends object>(item: T, raw: Record<string, unknown>): T => {
   for (const k of ['更新于', '创建于'] as const) {
     const v = raw[k];
@@ -204,7 +193,6 @@ function 重建映射层<T extends object>(raw: unknown, layer: '组织' | '地�
   const out: Record<string, T> = {}, def = 取层(layer);
   if (!是对象(raw)) return out;
   for (const [n, e] of Object.entries(raw)) {
-    // 键名安全：__proto__ / constructor / prototype 不当键名用（赋值会改原型或撞内置成员）
     if (!安全键名(n) || !e || typeof e !== 'object') continue;
     out[n] = 带时间戳(规范化条目<T>(def, e as Record<string, unknown>), e as Record<string, unknown>);
   }
@@ -225,7 +213,6 @@ export function sanitizeSnapshot(原快照: Record<string, any>, 池: 归档池 
     const 历法 = 串(snapshot.世界.历法);
     data.世界 = {
       时间: 清洗24点(串(snapshot.世界.时间)), 氛围: 串(snapshot.世界.氛围), ...(串(snapshot.世界.主角所在) ? { 主角所在: 串(snapshot.世界.主角所在) } : {}),
-      // 历法是枚举：非法值不放进存档（避免读回后被当成有效历法）
       ...(是世界历法(历法) ? { 历法 } : {}), ...文本键('纪元'), ...文本键('天时'),
     } as WorldData['世界'];
   }
@@ -261,8 +248,6 @@ const 建快照存储 = (meta: ChatMeta): 快照存储 => ({
   读索引: () => ({ 快照楼层: [...meta.快照楼层] }),
   写索引: () => false,
   楼层还在: f => { try { return !!useHost().chat.messages(f)[0]; } catch { return false; } },
-  // 读楼层不吞异常：vars.get 抛错 = 平台/存档不可读，让它冒到 loadData 的 catch（置标记、拒写）；
-  // 读不到（没有这个键）仍返回 null = 这一层没存过快照，正常
   读楼层: f => { const r = useHost().vars.get({ type: 'message', message_id: f })?.[STORAGE_KEY]; return r && typeof r === 'object' ? r as any : null; },
   写楼层: () => { throw new Error('[烟火] 读路径不该写楼层'); },
   删楼层: f => { try { useHost().vars.del(STORAGE_KEY, { type: 'message', message_id: f }); } catch { /* ignore */ } },
@@ -271,25 +256,20 @@ const 建快照存储 = (meta: ChatMeta): 快照存储 => ({
 
 export function loadData(excludeFloor = -1): WorldData {
   try {
-    // 索引读不到（loadMeta strict 抛错）= 存档不可读：落到 catch 置标记并拒写，绝不拿空索引当"没有存档"继续跑
     const meta = loadMeta(true), floors = [...meta.快照楼层].sort((a, b) => a - b);
     let lastId = -1;
     try { lastId = useHost().chat.lastMessageId(); } catch { /* ignore */ }
     console.info(`[烟火] loadData: 快照楼层=[${floors.join(',')}] lastId=${lastId}`);
     if (floors.length > 0 && lastId < 0) {
-      // 有快照却拿不到末层 = 聊天没就绪：同样不当"读成功"，置标记（否则会用空世界去覆盖存档）
       存档读取失败 = true;
       console.warn('[烟火] 聊天尚未就绪（拿不到末层）但索引里有快照，按空状态展示并暂停写入，等下次读取再判');
       return { ...emptyData(), ...元数据字段(meta) };
     }
     const accMap = new Map<number, any>();
     const res = 取最新有效(建快照存储(meta), {
-      // 只跳过调用方显式排除的那一层；清空截止不能在这里按楼层号一刀切 ——
-      // 清空后立刻手改/导入模板会写在同一层或更低楼层，那份新世代快照必须读得到
       跳过: f => f === excludeFloor,
       有效: (p, f) => {
         if ((p.世代 ?? 0) !== (meta.世代 ?? 0)) return false;
-        // 清空截止只对"世代还是 0 的老档"按楼层号过滤（那时清空靠楼层号表达）；新世代由上面的世代检查负责
         if ((meta.世代 ?? 0) === 0 && meta.清空截止 != null && f <= meta.清空截止) return false;
         const a = 已接受快照(p, meta, 分支键(f));
         if (!a) return false;
@@ -297,7 +277,6 @@ export function loadData(excludeFloor = -1): WorldData {
         return true;
       },
     });
-    // 未就绪 / 平台状态可疑 = 存档现在读不得：置标记（下次读成功才清），不保存"已删楼层"，也不当成功
     if (res.未就绪 || res.平台状态可疑) {
       存档读取失败 = true;
       console.warn(`[烟火] 存档当前不可读（${res.未就绪 ? '聊天未就绪' : '平台状态可疑'}），按空状态展示并暂停写入，等下次读取再判`);
@@ -376,10 +355,6 @@ function 收集载荷引用(载荷: unknown, 收集: Set<string>, 深度 = 0): v
   if (载荷.前一快照) 收集载荷引用(载荷.前一快照, 收集, 深度 + 1);
 }
 
-/**
- * 安全归档池 GC：只删"没有任何保留快照引用"的池条目；**任何一处读不到/结构异常就整次放弃，绝不删**。
- * 保留引用 = 本次 payload（含 前一快照）+ retained 里每一层当前实际存储的载荷（含 前一快照 链）。
- */
 function 清扫归档池(保留引用: ReadonlySet<string>): void {
   let 池: 归档池;
   try { 池 = 读归档池(); } catch (e) { console.warn('[烟火] 归档池不可读，放弃本次清扫:', e); return; }
@@ -414,7 +389,6 @@ export function writeStateSnapshot(data: WorldData, anchorFloor: number, process
 
     const allFloors = [...new Set([...meta.快照楼层, anchorFloor])].sort((a, b) => a - b);
     const limit = snapshotLimit();
-    // 本次锚点必须留在保留名单里：否则「更高楼层已有手改快照」时刚写的这份会被当场裁掉
     let retained = allFloors.slice(-limit);
     if (!retained.includes(anchorFloor)) {
       retained = [...retained.slice(Math.max(0, retained.length - Math.max(0, limit - 1))), anchorFloor].sort((a, b) => a - b);
@@ -435,20 +409,21 @@ export function writeStateSnapshot(data: WorldData, anchorFloor: number, process
     const toRemove = new Set<number>(allFloors.filter(f => !retainedSet.has(f)));
     清理孤儿快照楼层(anchorFloor, retainedSet, toRemove);
     for (const r of toRemove) 删楼层快照(r, `[烟火] 旧快照 #${r} 暂未清理:`);
-    // 归档池 GC：旧楼层已删、anchor 的 前一快照 已清理之后做，此时 retained 各层读到的就是"当前实际存储"的载荷。
-    // 触发条件：本次删过旧楼层，或覆盖同层留下过 前一快照（那种副本的引用也已经没人要了）
     if (toRemove.size > 0 || staged.前一快照) {
       const 保留引用 = new Set<string>();
       收集载荷引用(payload, 保留引用);
-      let 可清扫 = true;
-      for (const f of retained) {
-        let 载荷: unknown;
-        try { 载荷 = useHost().vars.get({ type: 'message', message_id: f })?.[STORAGE_KEY]; } catch { 可清扫 = false; break; }
-        if (!是对象(载荷)) { 可清扫 = false; break; } // 任一保留楼层读不到 → 放弃整次 GC
-        收集载荷引用(载荷, 保留引用);
+      const commitKeys = Object.keys(commits);
+      let 可清扫 = !retained.some(f => commitKeys.filter(k => k.startsWith(`${f}:`)).length > 1);
+      if (可清扫) {
+        for (const f of retained) {
+          let 载荷: unknown;
+          try { 载荷 = useHost().vars.get({ type: 'message', message_id: f })?.[STORAGE_KEY]; } catch { 可清扫 = false; break; }
+          if (!是对象(载荷)) { 可清扫 = false; break; }
+          收集载荷引用(载荷, 保留引用);
+        }
       }
       if (可清扫) 清扫归档池(保留引用);
-      else console.warn('[烟火] 有保留楼层的快照读不到，本次放弃归档池清扫（宁可多留，不误删）');
+      else console.warn('[烟火] 有保留楼层存在多分支或快照读不到，本次放弃归档池清扫（宁可多留，不误删）');
     }
     console.info(`[烟火] 快照写入楼层 #${anchorFloor} (事件=${payload.事件.length}件, 组织=${Object.keys(payload.组织).length}个, 保留${retained.length}/${limit}份)`);
     useHost().events?.emit?.('yanhuo:updated', { floor: anchorFloor });
@@ -456,7 +431,6 @@ export function writeStateSnapshot(data: WorldData, anchorFloor: number, process
   } catch (e) { console.error('[烟火] 快照未提交:', e); return false; }
 }
 
-/** 手改/模板导入的锚点：优先落在当前世界快照所在的楼层；没有快照（或那一层已被删）时取最近的可见 AI 楼层，最后才退回末层 */
 function 取手改锚点(data: WorldData): number {
   const 现有 = typeof data.锚点楼层 === 'number' && data.锚点楼层 >= 0 ? data.锚点楼层 : -1;
   if (现有 >= 0) {
@@ -483,15 +457,11 @@ export function saveData(data: WorldData): boolean {
   } catch (e) { console.error('[烟火] 保存世界状态失败:', e); toastError(`烟火: 保存失败 ${e instanceof Error ? e.message : String(e)}`, '烟火'); return false; }
 }
 
-/** 上一次 loadData 是否读档失败（索引/楼层快照/归档池不可读）。为真时调用方不得把空状态当真，也不得据此清世界书 */
 export function 最近读取失败(): boolean { return 存档读取失败; }
 
 export function 保存推进结果(data: WorldData, 锚点楼层: number, origin?: 楼层归属): 存档结果 {
   const 落盘 = writeStateSnapshot({ ...data, 写入来源: '推进', 处理到楼层: 锚点楼层 }, 锚点楼层, 锚点楼层, false, null, origin);
-  // 落盘成功但回读失败：返回刚写的候选数据，绝不把空状态交给 store/世界书同步（否则会清空世界书条目）
   const 回读 = 落盘 ? loadData() : data;
-  // 回读到的不是本轮锚点（更高楼层另有手改快照）或读档失败：本轮结果仍必须进 store / 公开摘要 / 世界书，
-  // 否则这一轮模型结果对界面"消失"，世界书也会停在上一次手改的版本
   const 需自证 = 落盘 && (最近读取失败() || 回读.锚点楼层 !== 锚点楼层);
   const 数据 = 需自证 ? { ...data, 处理到楼层: 锚点楼层, 锚点楼层, 写入来源: '推进' } : 回读;
   const 说明 = !落盘 ? `楼层 #${锚点楼层} 未提交，保留上一份状态`
@@ -511,8 +481,6 @@ export function discardSnapshotAt(floorId: number): boolean {
 export const 撤销快照并重读 = (floorId: number): WorldData => { discardSnapshotAt(floorId); return loadData(); };
 
 export function clearAllData(): number {
-  // 索引损坏/读不到时不能卡死在这里（否则用户永远清不掉世界、也永远写不进）：
-  // 退到空索引继续清空流程，用新的修订/世代覆盖旧索引；索引正常时行为一字不变
   let meta: ChatMeta;
   try { meta = loadMeta(true); }
   catch (e) {
@@ -533,9 +501,11 @@ export function clearAllData(): number {
 
 export function 设传讯速度(速度: 传讯速度): boolean {
   if (!是传讯速度(速度)) return false;
-  const next: ChatMeta = { ...loadMeta(true) };
-  if (速度 === '未选') delete next.传讯速度; else next.传讯速度 = 速度;
-  return saveMeta(next);
+  try {
+    const next: ChatMeta = { ...loadMeta(true) };
+    if (速度 === '未选') delete next.传讯速度; else next.传讯速度 = 速度;
+    return saveMeta(next);
+  } catch { return false; }
 }
 
 export const 读传讯速度 = (): 传讯速度 => loadMeta().传讯速度 ?? '未选';

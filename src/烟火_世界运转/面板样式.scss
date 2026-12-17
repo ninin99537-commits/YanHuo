@@ -179,7 +179,7 @@ $ease: cubic-bezier(0.22, 1, 0.36, 1);
 
   .yh-mood-quote { padding: 11px 13px 11px 14px; border-left: 3px solid var(--yh-accent); }
   .yh-now-mood { font-family: var(--yh-serif); font-size: $fs-lg; font-weight: $fw-semibold; line-height: $lh-normal; color: var(--yh-ink); }
-  .yh-now-trend { margin: 6px 0 0; color: var(--yh-ink-dim); }
+  .yh-muted { color: var(--yh-ink-faint); }
   .yh-now-pace { margin: 8px 0 0; font-family: var(--yh-mono); @include faint($fs-2xs); }
   .yh-now-empty { padding: 11px 13px; color: var(--yh-ink-dim); }
   .yh-now-actions {

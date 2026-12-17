@@ -1,8 +1,8 @@
 import { setActivePinia } from 'pinia';
 import { pinia } from './pinia';
-import { getSettings } from './settings';
+import { flushSettings, getSettings } from './settings';
 import { captureConsole, restoreConsole, STORAGE_KEY, useDebugStore, useStateStore } from './state';
-import { updateWorld, 取消世界推进, 当前推进锚点, 切分支应忽略 } from './update';
+import { updateWorld, 取消世界推进, 当前推进锚点, 切分支应忽略, 正在推进 } from './update';
 import { syncWorldbookEntry } from './inject';
 import { useHost } from './host';
 import { 有世界数据 } from './世界数据';
@@ -96,7 +96,7 @@ function scheduleWorldbookRetry(ticket: number, attempt: number) {
   retryTimer = setTimeout(() => { retryWorldbookSync(ticket, attempt).catch(() => {}); }, attempt * 3000);
 }
 async function runLatest() {
-  if (busy) { pendingLatest = true; return; }
+  if (busy || 正在推进()) { pendingLatest = true; return; }
   busy = true;
   const ticket = epoch;
   try {
@@ -106,7 +106,7 @@ async function runLatest() {
     if (result.状态 === '待同步') {
       clearPendingRetry();
       scheduleWorldbookRetry(ticket, 1);
-    } else clearPendingRetry();
+    } else if (result.状态 === '已提交') clearPendingRetry();
   } finally {
     busy = false;
     if (pendingLatest && ticket === epoch) { pendingLatest = false; await runLatest(); }
@@ -122,7 +122,7 @@ async function handleMessageReceived(message_id: number) {
   try {
     const latest = useHost().chat.messages(message_id).at(-1);
     if (!latest || latest.message_id <= 0 || latest.role !== 'assistant' || latest.is_hidden) return;
-    if (busy) { pendingLatest = true; return; }
+    if (busy || 正在推进()) { pendingLatest = true; return; }
     const replyText = createTextFilter(settings.标签)(String(latest.message || '')).replace(/[\r\n\t]+/g, '').trim();
     const minLen = Math.max(0, settings.运转.自动推进最短字数 ?? 200);
     if (minLen > 0 && replyText.length < minLen) {
@@ -179,6 +179,7 @@ $(() => {
 });
 
 $(window).on('pagehide', () => {
+  try { flushSettings(); } catch { /* ignore */ }
   if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; }
   clearPendingRefresh();
   try { invalidateWork(); } catch { clearPendingTick(); clearPendingRetry(); }

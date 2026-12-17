@@ -11,9 +11,8 @@ import { fetchModelList, 测试连接, 直连是否已降级, 重置直连降级
 import { 版本标签 } from './版本';
 import { syncWorldbookEntry } from './inject';
 import { buildInjectionPrompt } from './prompts';
-import type { WorldData, WorldEvent } from './schema';
-import { 世界历法表, 传讯速度表, type 传讯速度 } from './schema';
-import { 设传讯速度 } from './保存世界状态';
+import { 世界历法表, 传讯速度表, type WorldData, type WorldEvent, type 传讯速度 } from './schema';
+import { 设传讯速度, 最近读取失败 } from './保存世界状态';
 import { 取节奏 } from './节奏';
 import { 解析日期 } from './时间校验';
 import { 取近期日程, 取天时氛围, 取数据变化, 构建公开摘要, 相对日 } from './公开摘要';
@@ -35,6 +34,7 @@ import { 测试决策接口, 解析决策密钥池 } from '../共用/决策接�
 import { 层序, 取弹窗配色, 取根变量, 悬浮球直径 } from './主题';
 import { 使用面板机制 } from '../共用/面板机制';
 import { 使用推进弹条 } from './推进弹条';
+import WorldEditForm from './世界编辑表单.vue';
 
 const { settings } = storeToRefs(useSettingsStore());
 const stateStore = useStateStore();
@@ -104,7 +104,12 @@ const 取消订阅提示 = 订阅提示条状态(e => {
   }
 });
 watch(() => debugLog.value?.error, err => { if (err) 已确认日志报错.value = false; });
-onUnmounted(() => { 停提示回落(); 取消订阅提示(); });
+onUnmounted(() => {
+  停提示回落();
+  取消订阅提示();
+  if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
+  if (confirmTimer) { clearTimeout(confirmTimer); confirmTimer = null; }
+});
 
 const 球状态 = computed<'err' | 'running' | 'warn' | 'ok' | 'off' | 'idle'>(() =>
   最近提示.value?.type === 'error' || (!!debugLog.value?.error && !已确认日志报错.value) ? 'err'
@@ -138,6 +143,7 @@ const 当前分区 = ref<分区键>('now');
 
 function 跳到(键: 分区键) {
   子页.value = null;
+  if (键 === 'chronicle' && 当前分区.value === 'factions') { stageFilter.value = '全部'; scaleFilter.value = '全部'; }
   当前分区.value = 键;
   nextTick(() => {
     const 盒 = scrollEl.value;
@@ -161,6 +167,7 @@ function 同步当前分区() {
 function 开子页(p: 'logs' | 'settings') {
   子页.value = 子页.value === p ? null : p;
   if (子页.value === 'logs') 清除球警报();
+  else if (子页.value === 'settings') 同步直连状态();
   nextTick(() => scrollEl.value?.scrollTo({ top: 0 }));
 }
 
@@ -179,7 +186,12 @@ const seedList = computed(() => world.value.暗线 ?? []);
 const occasionList = computed(() => world.value.日程 ?? []);
 const metricEntries = computed(() => Object.entries(world.value.指标 ?? {}));
 const 主角所在 = computed(() => String(world.value.世界.主角所在 ?? '').trim());
-const 天时 = computed(() => String(world.value.世界.天时 ?? '').trim() ? { 图标: 'sun' as const, 标签: String(world.value.世界.天时).trim() } : 取天时氛围(world.value.世界.时间));
+const 天时 = computed(() => {
+  const t = String(world.value.世界.天时 ?? '').trim();
+  if (!t) return 取天时氛围(world.value.世界.时间);
+  const 图标: 'sun' | 'moon' | 'wind' = /夜|月|星|昏|宵/.test(t) ? 'moon' : /风|雨|雪|雷|霜|雾|阴|霾/.test(t) ? 'wind' : 'sun';
+  return { 图标, 标签: t };
+});
 const 所在地 = computed(() => {
   const r = 主角所在.value ? world.value.地区?.[主角所在.value] : undefined;
   return r && (r.局势 || r.主事方 || r.外部关系 || r.概况) ? { 名: 主角所在.value, 地区: r } : null;
@@ -234,14 +246,21 @@ const 规模筛选项: readonly (typeof scaleFilter.value)[] = ['全部', ...事
 const chronicleEvents = computed(() => 筛事件(world.value.事件, world.value.已结束 ?? [], stageFilter.value, scaleFilter.value));
 
 const selectedFaction = ref('');
-watch(factionEntries, entries => { if (!entries.some(([n]) => n === selectedFaction.value)) selectedFaction.value = entries[0]?.[0] ?? ''; });
+watch(factionEntries, entries => { if (!entries.some(([n]) => n === selectedFaction.value)) selectedFaction.value = entries[0]?.[0] ?? ''; }, { immediate: true });
 const selectedFactionData = computed(() => factionEntries.value.find(([n]) => n === selectedFaction.value)?.[1] ?? null);
 const trendArrow = (t: string) => (t === '上升' ? '↑' : t === '下降' ? '↓' : '→');
 const fmtTimestamp = (ts?: number) => (ts ? new Date(ts).toLocaleString('zh-CN', { hour12: false }) : '');
 
+function 同步当前世界书(on: boolean, tag: string) {
+  if (最近读取失败()) return;
+  let cid: string | null = null, fail = false;
+  try { cid = useHost().chat.currentChatId?.() ?? null; } catch { fail = true; }
+  const 仍属当前 = () => { if (fail) return false; try { return (useHost().chat.currentChatId?.() ?? null) === cid; } catch { return false; } };
+  syncWorldbookEntry(stateStore.data, on, settings.value, 仍属当前).catch(e => console.error(`[烟火] ${tag}失败:`, e));
+}
 watch(
-  () => [settings.value.启用运转, settings.value.运转.注入世界书条目, settings.value.运转.拆分绿灯条目, settings.value.运转.世界书写入目标, settings.value.运转.传播时滞],
-  ([on, inj]) => { syncWorldbookEntry(stateStore.data, !!(on && inj), settings.value).catch(e => console.error('[烟火] 切换注入开关后同步世界书条目失败:', e)); },
+  () => [settings.value.启用运转, settings.value.运转.注入世界书条目, settings.value.运转.拆分绿灯条目, settings.value.运转.世界书写入目标, settings.value.运转.注入保密事件, settings.value.运转.世界形势, settings.value.运转.世界日程, settings.value.运转.世界指标, settings.value.运转.世界密度, settings.value.运转.传播时滞],
+  ([on, inj]) => { 同步当前世界书(!!(on && inj), '切换注入开关后同步世界书条目'); },
 );
 
 const 拆邻近地区 = (t?: string) => String(t ?? '').split(/[、,，；;\r\n]+/).map(s => s.trim()).filter(Boolean);
@@ -264,8 +283,9 @@ const 模板导入草稿 = ref('');
 async function 导出模板到剪贴板() {
   if (!hasWorld.value) { toastWarning('当前尚无世界档案可导出', '烟火'); return; }
   const text = 导出初始世界模板(world.value);
-  try { await navigator.clipboard.writeText(text); toastSuccess('已复制初始世界模板 JSON 到剪贴板', '烟火'); }
-  catch { 模板导入草稿.value = text; 显示模板导入.value = true; toastInfo('已将模板填入下方文本框，请手动全选复制', '烟火'); }
+  if (!(await copyText(text, '已复制初始世界模板 JSON 到剪贴板', true))) {
+    模板导入草稿.value = text; 显示模板导入.value = true; toastInfo('已将模板填入下方文本框，请手动全选复制', '烟火');
+  }
 }
 function 确认导入模板() {
   const res = 导入初始世界模板(模板导入草稿.value, 建世界数据环境(), world.value);
@@ -289,8 +309,7 @@ function 改传讯速度(event: Event) {
   const 值 = (event.target as HTMLSelectElement).value as 传讯速度;
   if (!设传讯速度(值)) { toastError('传讯速度未能保存（聊天尚未就绪？）', '烟火'); return; }
   stateStore.reload();
-  syncWorldbookEntry(stateStore.data, settings.value.启用运转 && settings.value.运转.注入世界书条目, settings.value)
-    .catch(e => console.error('[烟火] 改传讯速度后同步世界书条目失败:', e));
+  同步当前世界书(settings.value.启用运转 && settings.value.运转.注入世界书条目, '改传讯速度后同步世界书条目');
   toastSuccess(`本聊天的传讯速度：${值}`);
 }
 
@@ -305,7 +324,10 @@ const 同一条事件 = (s: 任意编辑会话 | null, c: WorldEvent) => {
 const startEditEvent = (event: WorldEvent) => { 会话.value = 打开事件会话(event); };
 const saveEventEdit = () => 提交并提示(editingEvent.value);
 
-const factionRelatedEvents = computed(() => world.value.事件.filter(e => e.组织 === selectedFaction.value).slice(-6).reverse());
+const factionRelatedEvents = computed(() => {
+  const f = selectedFaction.value;
+  return f ? world.value.事件.filter(e => e.组织 === f || (e.参与组织 ?? '').includes(f)).slice(-6).reverse() : [];
+});
 const 组织表单字段 = [
   { key: '目标', label: '目标', rows: 2 },
   { key: '动向', label: '动向', rows: 2 },
@@ -336,7 +358,7 @@ function saveNewFaction() {
 const saveFactionEdit = () => 提交并提示(组织会话.value);
 watch(selectedFaction, () => { if (会话.value?.目标.种类 === '组织') 取消编辑(); });
 
-const tickNow = async () => { await updateWorld(true); stateStore.reload(); };
+const tickNow = async () => { await updateWorld(true); };
 const confirmClear = ref(false);
 let confirmTimer: ReturnType<typeof setTimeout> | null = null;
 function clearWorld() {
@@ -440,19 +462,23 @@ const tagRegexErrors = computed(() => 校验标签规则(settings.value.标签?.
 
 const joinRecord = () => 构建推进记录(debugLog.value, fmtTimestamp);
 const buildErrorReport = () => 构建报错报告(debugLog.value, getSettings().接口.模型 || '(未选)', 版本标签(), fmtTimestamp);
-async function copyText(text: string, tip = '已复制到剪贴板') {
+async function copyText(text: string, tip = '已复制到剪贴板', silentFail = false): Promise<boolean> {
   const cb = parentWin.value?.navigator.clipboard ?? navigator.clipboard;
-  if (cb?.writeText) { try { await cb.writeText(text); toastSuccess(tip); return; } catch { /* fallback */ } }
+  if (cb?.writeText) { try { await cb.writeText(text); toastSuccess(tip); return true; } catch { /* fallback */ } }
   try {
     const ta = document.createElement('textarea');
     ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
-    document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
-    toastSuccess(tip);
-  } catch { toastError('复制失败, 请手动选择文本复制', '烟火'); }
+    document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    if (ok) { toastSuccess(tip); return true; }
+  } catch { /* ignore */ }
+  if (!silentFail) toastError('复制失败, 请手动选择文本复制', '烟火');
+  return false;
 }
 
 const injectionPreview = ref<string | null>(null);
-const 在途事件们 = computed(() => 构建公开摘要(world.value, settings.value).在途);
+const 在途事件们 = computed(() => (子页.value === 'logs' ? 构建公开摘要(world.value, settings.value).在途 : []));
 const showInjection = () => { injectionPreview.value = buildInjectionPrompt(world.value, getSettings()); };
 const collapsed = ref<Record<string, boolean>>({});
 const toggleCollapse = (k: string) => { collapsed.value[k] = !collapsed.value[k]; };
@@ -750,14 +776,17 @@ const 世界档案段 = computed(() => [
 </div>
 <p class="yh-feed-desc">{{ event.描述 }}</p>
 <p v-if="event.背景" class="yh-feed-cause">背景 · {{ event.背景 }}</p>
+<p v-if="event.阶段 === '已结束' && event.结束原因" class="yh-feed-cause">结因 · {{ event.结束原因 }}</p>
 <div class="yh-tags">
 <span v-if="event.规模 === '重大'" class="yh-badge yh-badge-重大">重大</span>
 <span class="yh-badge" :class="{ 'yh-badge-done': event.阶段 === '已结束' }">{{ event.阶段 === '已结束' ? '已结束' : event.阶段 }}</span>
 <span v-if="event.公开性 === '保密'" class="yh-badge yh-badge-secret">保密</span>
 <span v-if="event.判定" class="yh-badge yh-badge-urgent" :title="`到期 ${event.判定.到期} 掷出的结果，世界引擎还没写这一步；下一轮沿用`">到期 · {{ event.判定.结果 }}</span>
 <span v-if="event.组织" class="yh-badge yh-badge-plain">{{ event.组织 }}</span>
+<span v-if="event.参与组织" class="yh-badge yh-badge-plain" title="参与组织">{{ event.参与组织 }}</span>
 <span v-if="event.关联形势" class="yh-badge yh-badge-plain" title="关联形势">势 · {{ event.关联形势 }}</span>
 <span v-if="event.代表人物" class="yh-badge yh-badge-plain">{{ event.代表人物 }}</span>
+<span v-if="event.阶段 !== '已结束' && (event.下次判定时间 || event.等待条件)" class="yh-badge yh-badge-plain" :title="event.等待条件">{{ event.下次判定时间 ? '待判 · ' + event.下次判定时间 : '待 · ' + event.等待条件 }}</span>
 </div>
 <button v-if="event.演变.length > 0" class="yh-collapse yh-trail-toggle" @click="toggleTrail(event.id || event.标题)"><PhCaretDown :size="11" :class="{ 'is-flipped': !trailOpen[event.id || event.标题] }" />演变 · {{ event.演变.length }}</button>
 <ul v-if="event.演变.length > 0 && trailOpen[event.id || event.标题]" class="yh-feed-trail"><li v-for="(step, stepIndex) in event.演变" :key="stepIndex"><span class="yh-trail-time">{{ step.时间 || '时间未知' }}</span><span class="yh-trail-text">{{ step.变化 }}</span></li></ul>
@@ -812,7 +841,7 @@ const 世界档案段 = computed(() => [
 <div class="yh-world-body">
 <details v-for="sec in 世界档案段" :key="sec.key" class="yh-world-sec" open>
 <summary><PhCaretDown class="yh-world-caret" :size="12" weight="bold" /><span>{{ sec.key }}</span><em>{{ sec.count }}</em><button class="yh-btn yh-btn-sm yh-world-add" @click.stop="startWorldAdd(sec.key)"><PhPlus :size="11" weight="bold" />新增</button></summary>
-<world-edit-form v-if="条目会话 && 条目会话.草稿.layer === sec.key" :draft="条目会话.草稿" :defs="layerFields[sec.key]" @save="saveWorldEdit" @cancel="取消编辑()" />
+<WorldEditForm v-if="条目会话 && 条目会话.草稿.layer === sec.key" :draft="条目会话.草稿" :defs="layerFields[sec.key]" @update="(k, v) => { if (条目会话) 条目会话.草稿.fields[k] = v; }" @save="saveWorldEdit" @cancel="取消编辑()" />
 
 <template v-if="sec.key === '形势'">
 <ul v-if="trendEntries.length > 0" class="yh-world-list"><li v-for="[name, t] in trendEntries" :key="name" class="yh-world-card"><div class="yh-world-card-head"><strong>{{ name }}</strong><div class="yh-world-card-actions"><button class="yh-world-act" @click="startWorldEdit('形势', name)"><PhPencilSimple :size="12" weight="regular" /></button><button class="yh-world-act" @click="removeWorldItem('形势', name)"><PhTrash :size="12" weight="regular" /></button></div></div><p v-if="t.进展" class="yh-world-main">{{ t.进展 }}</p><dl class="yh-world-fields"><div v-if="t.概况"><dt>概况</dt><dd>{{ t.概况 }}</dd></div><div v-if="t.走向"><dt>走向</dt><dd>{{ t.走向 }}</dd></div><div v-if="t.背景"><dt>背景</dt><dd>{{ t.背景 }}</dd></div></dl></li></ul>
@@ -828,11 +857,13 @@ const 世界档案段 = computed(() => [
 <template v-else-if="sec.key === '暗线'">
 <ul v-if="seedList.length > 0" class="yh-world-list"><li v-for="seed in seedList" :key="seed.标题" class="yh-world-card"><div class="yh-world-card-head"><strong>{{ seed.标题 }}</strong><span class="yh-badge" :class="'yh-maturity-' + seed.成熟度">{{ seed.成熟度 }}</span><div class="yh-world-card-actions"><button class="yh-world-act" @click="startWorldEdit('暗线', seed.标题)"><PhPencilSimple :size="12" weight="regular" /></button><button class="yh-world-act" @click="removeWorldItem('暗线', seed.标题)"><PhTrash :size="12" weight="regular" /></button></div></div><p v-if="seed.指向" class="yh-world-main">指向 · {{ seed.指向 }}</p><dl class="yh-world-fields"><div v-if="seed.线索"><dt>线索</dt><dd>{{ seed.线索 }}</dd></div><div v-if="seed.触发条件"><dt>触发条件</dt><dd>{{ seed.触发条件 }}</dd></div></dl></li></ul>
 <p v-else class="yh-mini-empty">暂无暗线</p>
+<details v-if="(world.已失效暗线?.length ?? 0) > 0" class="yh-world-sec"><summary><PhCaretDown class="yh-world-caret" :size="12" weight="bold" /><span>已失效暗线</span><em>{{ world.已失效暗线!.length }}</em></summary><ul class="yh-world-list"><li v-for="s in world.已失效暗线" :key="s.标题" class="yh-world-card"><div class="yh-world-card-head"><strong>{{ s.标题 }}</strong><span class="yh-badge yh-badge-plain">{{ s.成熟度 }}</span></div><p v-if="s.结束原因" class="yh-world-main">{{ s.结束原因 }}</p></li></ul></details>
 </template>
 
 <template v-else-if="sec.key === '日程'">
 <ul v-if="occasionList.length > 0" class="yh-world-list"><li v-for="o in occasionList" :key="o.名称" class="yh-world-card"><div class="yh-world-card-head"><strong>{{ o.名称 }}</strong><span v-if="o.时间" class="yh-badge">{{ o.时间 }}</span><span v-if="o.周期" class="yh-world-delta">{{ o.周期 }}</span><span v-if="o.范围" class="yh-world-delta">{{ o.范围 }}</span><div class="yh-world-card-actions"><button class="yh-world-act" @click="startWorldEdit('日程', o.名称)"><PhPencilSimple :size="12" weight="regular" /></button><button class="yh-world-act" @click="removeWorldItem('日程', o.名称)"><PhTrash :size="12" weight="regular" /></button></div></div><p v-if="o.概况" class="yh-world-main">{{ o.概况 }}</p></li></ul>
 <p v-else class="yh-mini-empty">暂无日程</p>
+<details v-if="(world.已过期日程?.length ?? 0) > 0" class="yh-world-sec"><summary><PhCaretDown class="yh-world-caret" :size="12" weight="bold" /><span>已过期日程</span><em>{{ world.已过期日程!.length }}</em></summary><ul class="yh-world-list"><li v-for="o in world.已过期日程" :key="o.名称" class="yh-world-card"><div class="yh-world-card-head"><strong>{{ o.名称 }}</strong><span v-if="o.时间" class="yh-badge yh-badge-plain">{{ o.时间 }}</span></div><p v-if="o.概况" class="yh-world-main">{{ o.概况 }}</p></li></ul></details>
 </template>
 
 <template v-else>

@@ -1,4 +1,4 @@
-import json5 from 'json5';
+import { parse as parseJson5 } from 'json5';
 import { 去信封 } from '../共用/去信封';
 
 function nextTopBrace(text: string, from: number): number {
@@ -174,15 +174,26 @@ function stripThinkingFields(text: string): string {
   for (const key of THINKING_FIELD_KEYS) {
     const re = new RegExp(`"${key}"\\s*:`, 'g');
     for (let m = re.exec(res); m; m = re.exec(res)) {
-      const start = re.lastIndex;
-      let end = -1;
-      let atClose = false;
-      for (let i = start; i < res.length; i++) {
-        if (res[i] === ',' && /^\s*\n\s*"/.test(res.slice(i + 1))) { end = i; break; }
+      let p = re.lastIndex;
+      while (p < res.length && /\s/.test(res[p])) p++;
+      let end = -1, atClose = false;
+      if (res[p] === '"') {
+        for (let i = p + 1, esc = false; i < res.length; i++) {
+          if (esc) { esc = false; continue; }
+          if (res[i] === '\\') { esc = true; continue; }
+          if (res[i] === '"') {
+            let j = i + 1;
+            while (j < res.length && /\s/.test(res[j])) j++;
+            if (res[j] === ',') end = j;
+            else if (res[j] === '}') { end = j; atClose = true; }
+            break;
+          }
+        }
       }
       if (end === -1) {
-        const closeIdx = res.lastIndexOf('}');
-        if (closeIdx > start) { end = closeIdx; atClose = true; }
+        for (let i = p; i < res.length; i++) {
+          if (res[i] === ',' && /^\s*\n\s*"/.test(res.slice(i + 1))) { end = i; break; }
+        }
       }
       if (end === -1) break;
       res = res.slice(0, m.index) + res.slice(end + (atClose ? 0 : 1)).replace(/^\s*/, '');
@@ -194,7 +205,7 @@ function stripThinkingFields(text: string): string {
 
 function parseModelResponse(content: string): any {
   let text = content.trim();
-  const fence = text.match(/^```(?:json|yaml)?\s*([\s\S]*?)\s*```$/);
+  const fence = text.match(/^```(?:json|yaml)?\s*([\s\S]*?)\s*```$/i);
   if (fence) text = fence[1].trim();
   text = 去信封(text);
   let candidates = sliceBalancedCandidates(text);
@@ -218,7 +229,7 @@ function parseModelResponse(content: string): any {
       cand,
     ])];
     for (const v of variants) {
-      for (const parse of [JSON.parse, json5.parse]) {
+      for (const parse of [JSON.parse, parseJson5]) {
         let parsed: any;
         try { parsed = parse(v); } catch (e) { lastError = e; continue; }
         const norm = normalizeKeyAliases(parsed);
@@ -229,7 +240,7 @@ function parseModelResponse(content: string): any {
   }
   if (fallback !== null) return fallback;
   throw Error(
-    `AI 返回的 JSON 不完整或格式错误(已自动重试, 多次失败请调大「最大输出Token」或检查模型)。解析错误: ${lastError instanceof Error ? lastError.message : String(lastError)}\n原始内容(共 ${content.length} 字, 完整保留): ${content}`,
+    `AI 返回的 JSON 不完整或格式错误(多次失败请调大「最大输出Token」或检查模型)。解析错误: ${lastError instanceof Error ? lastError.message : String(lastError)}\n原始内容(共 ${content.length} 字, 完整保留): ${content}`,
     { cause: lastError },
   );
 }

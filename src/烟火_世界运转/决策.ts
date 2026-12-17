@@ -1,7 +1,8 @@
 import { klona } from 'klona';
 import type { Settings, WorldData, WorldEvent, WorldSeed } from './schema';
 import { 调用决策接口, type 决策答案项 } from '../共用/决策接口';
-import { 规范化事件字段 } from './世界字段表';
+import { 事件内容签名 } from './到期判定';
+import { 重写事件引用 } from './世界数据';
 
 const 置信门槛 = 0.7;
 const 默认拦截阈值 = 0.78;
@@ -105,30 +106,6 @@ function 格式化事件全貌(e: WorldEvent): string {
     `结束原因=${e.结束原因 || '—'}`,
     `最近变化=${lastChange || '—'}`,
   ].join('；');
-}
-
-function 事件内容签名(e: WorldEvent): string {
-  let norm: Record<string, string> | null = null;
-  try {
-    norm = 规范化事件字段(e as unknown as Record<string, unknown>, '快照');
-  } catch {
-    norm = null;
-  }
-  const 字段: Record<string, string> = {};
-  if (norm) {
-    for (const k of Object.keys(norm).sort()) 字段[k] = norm[k];
-  }
-  const 附加: Record<string, string> = {};
-  for (const k of ['结束原因', '等待条件', '下次判定时间'] as const) {
-    const v = 文本((e as unknown as Record<string, unknown>)?.[k]);
-    if (v) 附加[k] = v;
-  }
-  const 演变 = Array.isArray(e?.演变)
-    ? e.演变
-        .filter(s => s && typeof s === 'object')
-        .map(s => ({ 时间: 文本(s.时间), 变化: 文本(s.变化) }))
-    : [];
-  return JSON.stringify({ id: 文本(e?.id), 字段, 附加, 演变 });
 }
 
 export function 决策已配置(settings: Settings): boolean {
@@ -667,7 +644,7 @@ export function 应用后置决策(
   ) {
     return { 数据: 新数据, 备注: [], 修改: false };
   }
-  const 数据 = klona(新数据);
+  let 数据 = klona(新数据);
   const 备注: string[] = [];
   let 修改 = false;
 
@@ -716,8 +693,8 @@ export function 应用后置决策(
         const 旧键 = 事件键(还原);
         if (还原.阶段 === '已结束') {
           if (!删后已结束.some(e => 事件键(e) === 旧键)) 删后已结束.push(还原);
-        } else {
-          if (!删后事件.some(e => 事件键(e) === 旧键)) 删后事件.push(还原);
+        } else if (!删后事件.some(e => 事件键(e) === 旧键)) {
+          删后事件.push(还原);
         }
         备注.push(`语义质检回退事件「${标题}」`);
       } else {
@@ -806,51 +783,21 @@ export function 应用后置决策(
     }
   }
 
-  // 合并/回退后重写引用：前因/后果（事件与已结束事件）、关联事件（暗线含已失效暗线）；
-  // 不碰 源暗线（标题不是 id）、关联形势（名称）与自由文本
-  if (合并映射.size > 0 || 删除id.size > 0) {
-    const 重写引用 = (原: string): string | null => {
-      const tokens = 原.split(/[、,，;；\s]+/).filter(Boolean);
-      if (tokens.length === 0) return null;
-      let 有变 = false;
-      const 见过 = new Set<string>();
-      const 结果: string[] = [];
-      for (const t of tokens) {
-        let n = t;
-        if (合并映射.has(t)) n = 合并映射.get(t)!;
-        else if (删除id.has(t)) { 有变 = true; continue; }
-        if (n !== t) 有变 = true;
-        if (见过.has(n)) { 有变 = true; continue; }
-        见过.add(n);
-        结果.push(n);
-      }
-      return 有变 ? 结果.join('、') : null;
-    };
-    let 引用清理数 = 0;
-    const 清引用字段 = (obj: any, 键: '前因' | '后果' | '关联事件'): void => {
-      if (!obj || typeof obj !== 'object') return;
-      const 原 = obj[键];
-      if (typeof 原 !== 'string' || !原) return;
-      const 新 = 重写引用(原);
-      if (新 === null) return;
-      obj[键] = 新;
-      引用清理数++;
-    };
-    for (const e of 事件们) { 清引用字段(e, '前因'); 清引用字段(e, '后果'); }
-    for (const e of 已结束们) { 清引用字段(e, '前因'); 清引用字段(e, '后果'); }
-    for (const s of 暗线们) 清引用字段(s, '关联事件');
-    for (const s of 已失效暗线们) 清引用字段(s, '关联事件');
-    if (引用清理数 > 0) {
-      修改 = true;
-      备注.push(`引用清理：重写/清理了 ${引用清理数} 处事件引用`);
-    }
-  }
-
   if (修改) {
     数据.事件 = 事件们;
     数据.已结束 = 已结束们;
     数据.暗线 = 暗线们;
     数据.已失效暗线 = 已失效暗线们;
+  }
+  if (合并映射.size > 0 || 删除id.size > 0) {
+    const 替换 = new Map<string, string | null>(合并映射);
+    for (const id of 删除id) if (!替换.has(id)) 替换.set(id, null);
+    const r = 重写事件引用(数据, 替换);
+    if (r.处数 > 0) {
+      数据 = r.数据;
+      修改 = true;
+      备注.push(`引用清理：重写/清理了 ${r.处数} 处事件引用`);
+    }
   }
   return { 数据, 备注, 修改 };
 }

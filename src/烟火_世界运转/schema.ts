@@ -244,3 +244,6 @@ export function 迁移枚举值<T>(值: T): T | string {
   const s = 值.trim();
   return Object.prototype.hasOwnProperty.call(旧枚举值, s) ? 旧枚举值[s] : 值;
 }
+
+export const 是对象 = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
+export const 安全键名 = (k: unknown): k is string => typeof k === 'string' && k.trim().length > 0 && k !== '__proto__' && k !== 'constructor' && k !== 'prototype';

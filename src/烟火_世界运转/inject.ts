@@ -17,7 +17,7 @@ const 是绿灯条目名 = (name: unknown) => { const s = String(name ?? ''); re
 const 是绿灯条目 = (e: any) => 绿灯角色集.has(e?.extra?.yanhuoRole) || 是绿灯条目名(e?.name) || 是绿灯条目名(e?.comment);
 const isYanhuoEntry = (e: any) => e?.name === WORLDBOOK_ENTRY_NAME || e?.comment === WORLDBOOK_ENTRY_NAME || e?.extra?.yanhuo === true || 是绿灯条目名(e?.name) || 是绿灯条目名(e?.comment);
 const 是蓝灯条目 = (e: any) => isYanhuoEntry(e) && !是绿灯条目(e);
-const sanitizeEntryName = (n: string) => { const s = String(n || '').trim(); return ACU_BLOCKED_KEYWORDS.some(k => s.includes(k)) ? WORLDBOOK_ENTRY_NAME : s; };
+const sanitizeEntryName = (n: string) => { const s = String(n || '').trim(); return ACU_BLOCKED_KEYWORDS.some(k => s.toLowerCase().includes(k.toLowerCase())) ? WORLDBOOK_ENTRY_NAME : s; };
 
 function 剥屏蔽词(名: string): string {
   const out = ACU_BLOCKED_KEYWORDS.reduce((acc, w) => acc.replace(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), ''), String(名 ?? ''));
@@ -67,7 +67,9 @@ export async function syncWorldbookEntry(data: WorldData, enabled: boolean, sett
       const books = 收集可清理世界书(host);
       if (!books.length) return { 状态: enabled ? '待同步' : '已停用', 说明: '当前未绑定世界书，无需清理' };
       for (const name of books) {
-        await 串行写世界书(name, async () => { if (仍属当前()) await useHost().worldbook.remove(name, isYanhuoEntry); });
+        await 串行写世界书(name, async () => {
+          if (仍属当前()) await useHost().worldbook.remove(name, isYanhuoEntry);
+        });
       }
       return { 状态: '已同步', 说明: '公开摘要已关闭或当前无公开数据，烟火条目已移除' };
     }
@@ -101,12 +103,13 @@ export async function syncWorldbookEntry(data: WorldData, enabled: boolean, sett
       const content = summary.text;
       const greens = 构建绿灯条目(data, settings, undefined, summary.omittedIds, summary.了结Ids);
       const all = await useHost().worldbook.entries(targetBook);
-      const existing = all.find(是蓝灯条目);
+      const blues = all.filter(是蓝灯条目);
+      const existing = blues[0];
       const existingGreen = all.filter(是绿灯条目);
       if (!仍属当前()) return staleRes;
 
       const keptKeys = new Set<string>();
-      const toDel = new Set<any>();
+      const toDel = new Set<any>(blues.slice(1));
       for (const e of existingGreen) {
         const hit = greens.find(g => 匹配绿灯键(e, g));
         const ck = hit ? `${hit.角色}:${hit.键}` : '';
@@ -115,8 +118,9 @@ export async function syncWorldbookEntry(data: WorldData, enabled: boolean, sett
       }
       if (toDel.size) {
         const delUids = new Set([...toDel].map(e => e?.uid).filter(u => u !== undefined));
-        const delNames = new Set([...toDel].filter(e => e?.uid === undefined).map(e => e?.name));
-        await useHost().worldbook.remove(targetBook, (e: any) => 是绿灯条目(e) && (e?.uid !== undefined ? delUids.has(e.uid) : delNames.has(e?.name)));
+        const delGreenNames = new Set([...toDel].filter(e => e?.uid === undefined && 是绿灯条目(e)).map(e => e?.name));
+        const delBlueRefs = new Set(blues.slice(1).filter(e => e?.uid === undefined));
+        await useHost().worldbook.remove(targetBook, (e: any) => isYanhuoEntry(e) && (e?.uid !== undefined ? delUids.has(e.uid) : (是绿灯条目(e) ? delGreenNames.has(e?.name) : delBlueRefs.has(e))));
       }
 
       const needBlue = Boolean(existing && (

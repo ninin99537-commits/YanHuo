@@ -4,6 +4,8 @@ export type 时间跳跃 = { text: string; min: number; max: number };
 export type 时间证据 = { 文本: string; 日期: 日期值 | null; 跳跃: 时间跳跃 | null; 来源: '场景标记' | '叙述日期' | '叙述跳跃' | '未采纳'; 未采纳原因: string | null; 位置?: number };
 export type 跨日判定 = { 最少: number; 最多: number } | '首次' | null;
 
+export const 清洗24点 = (v: string) => v.replace(/(^|[\s·T日号])24:00(?=[^\d]|$)/g, '$123:59');
+
 const 一日毫秒 = 86400000;
 const 相对跳跃: readonly [RegExp, string, number, number][] = [
   [/一夜之间|第二天一早|第二天|第二日|次日|翌日|隔日|隔天|转天/, '次日', 1, 1],
@@ -85,7 +87,7 @@ function 解析年号或中文日期匹配(m: RegExpExecArray, 全文 = ''): 日
     const base = 历史年号元年[era];
     if (base == null) return null; // 未知年号：不再用哈希伪造公历年，直接不认
     ad = base + y - 1;
-  } else if (y < 1000 && 全文 && 汉字.test(全文[m.index - 1] ?? '')) {
+  } else if (y < 1000 && 全文 && 汉字.test(全文[m.index - 1] ?? '') && 全文.slice(Math.max(0, m.index - 2), m.index) !== '公元') {
     // 没捕获到年号、而年份表达式前面紧挨着汉字（"赤霄三年五月初五"被当成"三年五月初五"）→ 不认，
     // 不能把"三年五月初五"当公元 3 年（四位数年份不存在年号歧义，照常认）
     return null;
@@ -127,9 +129,12 @@ const 回忆线索 = /回想|回忆|忆起|想起|记得|记忆|梦里|梦见|�
 const 未来线索 = /计划|打算|约定|约好|将要|将会|未来|将来|今后|明日|明天|届时|预计|承诺|答应|发誓|说好|等到|盘算|琢磨着/;
 
 function 剥离回忆协议块(s: string): string {
-  if (!/AM\d+\s*\|/.test(s) && !s.includes('以上是用户的本轮输入') && !s.includes('<记忆回溯>')) return s;
+  if (!/AM\d+\s*\|/.test(s) && !['以上是用户的本轮输入', '以下是用户的本轮输入', '以下输入的代码为既定事实记忆', '<记忆回溯>'].some(k => s.includes(k))) return s;
   if ((s.match(/<recall(?:\s[^>]*)?>/gi) ?? []).length !== (s.match(/<\/recall>/gi) ?? []).length) return '';
-  return s.replace(/以上是用户的本轮输入[\s\S]*?(?=<recall(?:\s[^>]*)?>)/gi, '').replace(/<recall(?:\s[^>]*)?>[\s\S]*?<\/recall>/gi, '').replace(/^[ \t]*AM\d+[ \t]*\|[^\n]*$/gm, '');
+  return s
+    .replace(/(?:以上是用户的本轮输入[\s\S]*?(?=<recall(?:\s[^>]*)?>)|以下是用户的本轮输入[：:]?\s*(?=<本轮用户输入>|<recall(?:\s[^>]*)?>)|以下输入的代码为既定事实记忆[\s\S]*?(?=<recall(?:\s[^>]*)?>|<本轮用户输入>|$))/gi, '')
+    .replace(/<recall(?:\s[^>]*)?>[\s\S]*?<\/recall>/gi, '')
+    .replace(/^[ \t]*AM\d+[ \t]*\|[^\n]*$/gm, '');
 }
 
 function 最新正文段(reply: string): string {
@@ -352,7 +357,7 @@ function 切出日期部分(s: string): string {
 }
 
 export function 保底世界时间(worldTime: string, oldWorldTime: string, constraint?: 世界时间约束): { 时间: string; 备注: string | null } {
-  const raw = String(worldTime ?? '').trim().replace(/(^|[\s·T日号])24:00(?=[^\d]|$)/g, '$123:59'), oldStr = String(oldWorldTime ?? '').trim();
+  const raw = 清洗24点(String(worldTime ?? '').trim()), oldStr = String(oldWorldTime ?? '').trim();
   const diag = constraint ? 校验世界时间(raw, constraint) : null;
   if (!raw) return { 时间: oldStr, 备注: oldStr ? `「世界.时间」为空，已沿用上轮时间「${oldStr}」` : diag };
   // 模型只给纯时段词：保留上轮的日期部分（含古代年号），只把末尾时刻换成该时段词 —— 不拿公历数值重写年号
@@ -363,9 +368,8 @@ export function 保底世界时间(worldTime: string, oldWorldTime: string, cons
       return { 时间: filled, 备注: `「世界.时间」仅给出时段（${raw}），已自动补全上轮日期为「${filled}」，防止传播时滞与日程失效` };
     }
   }
-  const oldDate = 解析日期(raw) ? null : 解析日期(oldStr);
+  const rawDate = 解析日期(raw), oldDate = rawDate ? null : 解析日期(oldStr);
   // 新时间可解析且正文给了明确边界（不拦跨日的那一档不算）：越界就钳到最近边界，保留原时刻/时段写法
-  const rawDate = 解析日期(raw);
   if (rawDate && constraint && !constraint.不拦跨日 && constraint.最早日期 && constraint.最晚日期
     && (rawDate.天 < constraint.最早日期.天 || rawDate.天 > constraint.最晚日期.天)) {
     const bound = rawDate.天 < constraint.最早日期.天 ? constraint.最早日期 : constraint.最晚日期;
@@ -373,10 +377,6 @@ export function 保底世界时间(worldTime: string, oldWorldTime: string, cons
     return { 时间: 钳制后, 备注: `「世界.时间」${raw} 超出正文参考范围，已钳制到 ${钳制后}（代码兜底）` };
   }
   if (!oldDate) return { 时间: raw, 备注: diag };
-  if (纯时段词.test(raw)) {
-    const filled = /年/.test(oldStr) ? `${oldDate.年}年${oldDate.月}月${oldDate.日}日 ${raw}` : `${格式化ISO(oldDate)} ${raw}`;
-    return { 时间: filled, 备注: `「世界.时间」仅给出时段（${raw}），已自动补全上轮公历日期为「${filled}」，防止传播时滞与日程失效` };
-  }
   // 新时间不可解析：保留模型给的原文并写备注，不再静默丢弃
   return { 时间: raw, 备注: `「世界.时间」无法解析为公历日期（${raw}），已保留原文未改写；传播时滞与日程换算本轮不生效，请人工确认` };
 }

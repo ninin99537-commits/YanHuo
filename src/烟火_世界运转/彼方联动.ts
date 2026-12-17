@@ -48,7 +48,7 @@ function 提取进行中事务(raw: unknown, player?: string | null): string[] {
   for (const line of String(raw).trim().split(/[\n；;]/)) {
     const t = line.trim();
     if (!t || /已完成|已作废/.test(t)) continue;
-    const c = pick(t.replace(/^\[?T\d+\]?\s*/i, '').replace(/^[\[【(（]?\s*进行中\s*[\]】)）]?\s*[：:·-]?\s*/, ''));
+    const c = pick(t.replace(/^\[?T\d+\]?\s*/i, '').replace(/^[[【(（]?\s*进行中\s*[\]】)）]?\s*[：:·-]?\s*/, ''));
     if (c && out.push(c) >= 每人事务上限) break;
   }
   return out;
@@ -66,7 +66,7 @@ export function 提取彼方公域切片(载荷: Record<string, any> | null | un
   const cands: Array<{ 条: 彼方人物公域条; 分: number; 提及层: number; 序: number; 随身: boolean; 聚落键: string }> = [];
   const dead: 彼方已故人物条[] = [], pArea = 净文本(主角位置), pName = String(主角名 ?? '').trim();
   const hitPlayer = (s: string) => !!(s && pName.length >= 2 && s.includes(pName));
-  const pickVal = (card: Record<string, unknown>, k: string) => 净文本(card[k === '暗中打算' ? '藏起来的打算' : k]);
+  const pickVal = (card: Record<string, unknown>, k: string) => 净文本(k === '暗中打算' ? (card['暗线账本'] ?? card['藏起来的打算']) : card[k]);
 
   order.forEach((名, 序) => {
     const card = npcMap[名];

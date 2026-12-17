@@ -1,7 +1,7 @@
 import type { Settings, WorldArchivedFaction, WorldArchivedTrend, WorldData, WorldEvent, WorldFaction, WorldMetric, WorldOccasion, WorldRegion, WorldSeed, WorldTrend, 世界历法 } from './schema';
-import { SEED_MATURITY, 是世界历法, 迁移枚举值, 迁移旧键名 } from './schema';
+import { SEED_MATURITY, 安全键名, 是世界历法, 是对象 as 对象, 迁移枚举值, 迁移旧键名 } from './schema';
 import { EVENT_LIMIT, 取层, 占位词, 沿用条目, 规范化事件字段, 规范化条目, 事件层, type 世界层定义 } from './世界字段表';
-import { 保底世界时间, 已过时刻, 替换日期文本, 解析日期, type 世界时间约束 } from './时间校验';
+import { 保底世界时间, 已过时刻, 替换日期文本, 清洗24点, 解析日期, type 世界时间约束 } from './时间校验';
 import { 取运转策略, type 运转密度 } from './运转策略';
 
 export const 签事件id = (): string => `e${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -14,24 +14,18 @@ export const pickEnum = <T extends string>(v: unknown, allowed: readonly T[], fa
   return (allowed as readonly string[]).includes(s) ? s as T : 迁移枚举值(fallback) as T;
 };
 
-const 清洗24点 = (v: string) => v.replace(/(^|[\s·T日号])24:00(?=[^\d]|$)/g, '$123:59');
-const 对象 = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 const 文本 = (v: unknown, f = '字段'): string => {
   if (v != null && typeof v === 'object') throw Error(`「${f}」应为完整文本，不接受对象或数组`);
   // NaN / Infinity 不许被 String() 写成 "NaN"/"Infinity" 落进存档 —— AI 路径会校验失败重试，快照/模板路径由上层捕获
   if (typeof v === 'number' && !Number.isFinite(v)) throw Error(`「${f}」不接受 NaN/Infinity`);
   return String(v ?? '').trim();
 };
-// 对象键安全：非空且不是 __proto__ / constructor / prototype —— 这三个当键名赋值会改原型或撞内置成员
-const 安全键名 = (k: unknown): k is string => typeof k === 'string' && k.trim().length > 0 && k !== '__proto__' && k !== 'constructor' && k !== 'prototype';
 const 有键 = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
 const 合并文本 = (v: unknown, old: string | undefined, f: string) => {
   if (v === null) return '';
   const t = 文本(v, f);
   return !t || (f === '背景' && 占位词(t)) ? old ?? '' : t;
 };
-const 取字段合并 = (raw: Record<string, unknown>, old: Record<string, any> | undefined, fs: string[]) =>
-  Object.fromEntries(fs.map(f => [f, 合并文本(有键(raw, f) ? raw[f] : undefined, old?.[f], f)]));
 const 层内容有变 = (l: 世界层定义, next: Record<string, any>, old: Record<string, any> | undefined): boolean =>
   !old || l.字段.some(f => f.键 !== '更新于' && f.键 !== '创建于' && 文本(next[f.键]) !== 文本(old[f.键]));
 /** 脚本强制维护时间戳：内容有变 → 本轮世界时间；无变化 → 沿用旧值（空则不落键）；新条目 → 本轮世界时间。模型给的值一律不采用 */
@@ -75,16 +69,6 @@ export function normalizeEvent(raw: any, worldTime: string, old?: WorldEvent): (
   if (opt.下次判定时间) opt.下次判定时间 = 清洗24点(opt.下次判定时间);
   if (opt.结束原因 && (文本(迁移枚举值(raw.阶段)) || old?.阶段 || '进行中') !== '已结束') delete opt.结束原因;
   return { id: 文本(raw.id ?? raw.标识 ?? old?.id), ...(fields as unknown as Omit<WorldEvent, 'id' | '演变'>), ...opt, 演变: [], 变化: 文本(raw.变化 ?? raw.本次变化 ?? raw.本次推进) };
-}
-
-export function normalizeLayer(raw: unknown, old: Record<string, any>, limit: number, fields: string[]): Record<string, any> {
-  const out: Record<string, any> = { ...old };
-  if (!对象(raw)) return out;
-  for (const [n, item] of Object.entries(raw)) {
-    const k = 文本(n);
-    if (安全键名(k) && 对象(item) && (有键(out, k) || Object.keys(out).length < limit)) out[k] = 取字段合并(item, old[k], fields);
-  }
-  return out;
 }
 
 export interface 维护选项 { 密度?: 运转密度; 运转?: Partial<Settings['运转']>; 工作事件?: readonly string[]; 正文?: string; }
@@ -475,7 +459,12 @@ export function 重写事件引用(数据: WorldData, 替换: ReadonlyMap<string
   let 处数 = 0;
   const 重写值 = (原: unknown): unknown => {
     if (typeof 原 !== 'string' || !原) return 原;
-    const tokens = 原.split(/[、,，;；\s]+/).filter(Boolean);
+    const trimmed = 原.trim();
+    const tokens = /[、,，;；]/.test(原)
+      ? 原.split(/[、,，;；]+/).map(s => s.trim()).filter(Boolean)
+      : /\s/.test(trimmed) && !替换.has(trimmed)
+        ? trimmed.split(/\s+/).filter(Boolean)
+        : (trimmed ? [trimmed] : []);
     if (!tokens.length) return 原;
     let 有变 = false;
     const 见过 = new Set<string>();

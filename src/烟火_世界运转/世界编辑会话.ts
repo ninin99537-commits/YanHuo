@@ -36,7 +36,7 @@ export function 打开条目会话(数据: WorldData, 层: 世界条目层, 键 
   const old = name ? 数据里那一条(数据, 层, name) : undefined;
   const fields: Record<string, string> = {};
   for (const f of 全部字段(def)) {
-    const init = def.名称键 && f.键 === def.名称键 ? name : (old || !f.枚举 ? '' : String(f.枚举[0]));
+    const init = def.名称键 && f.键 === def.名称键 ? name : (old || !f.枚举 ? '' : String(f.兜底 ?? f.枚举[0]));
     fields[f.键] = String(old?.[f.键] ?? init);
   }
   const 草稿: 条目草稿 = { layer: 层, key: name, fields };
@@ -92,8 +92,6 @@ export function 打开概述会话(数据: WorldData): 概述编辑会话 {
   };
   return { 目标: { 种类: '概述' }, 基准: klona(orig), 原稿: klona(orig), 草稿: klona(orig) };
 }
-
-export const 会话改过 = (会话: 任意编辑会话): boolean => JSON.stringify(会话.草稿) !== JSON.stringify(会话.原稿);
 
 export function 会话冲突(会话: 任意编辑会话, 数据: WorldData): string | null {
   if (!会话.基准) return null;

@@ -62,7 +62,7 @@ const 关键词命中 = (text: string, k: unknown) => {
 };
 const 提取关键词列表 = (e: any): unknown[] => {
   const out: unknown[] = [];
-  const push = (v: unknown) => { if (v != null) Array.isArray(v) ? v.forEach(push) : out.push(v); };
+  const push = (v: unknown) => { if (v == null) return; if (Array.isArray(v)) v.forEach(push); else out.push(v); };
   push(e?.strategy?.keys); push(e?.key);
   return out;
 };

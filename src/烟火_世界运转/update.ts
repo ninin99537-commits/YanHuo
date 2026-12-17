@@ -38,6 +38,7 @@ let generation = 0;
 let activeAnchor: number | null = null;
 
 export const 当前推进锚点 = (): number | null => activeAnchor;
+export const 正在推进 = (): boolean => isUpdating;
 
 export function 切分支应忽略(
   messageId: number | undefined,

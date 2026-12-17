@@ -1,4 +1,5 @@
 import { EVENT_CHANNEL, EVENT_SCALE, EVENT_SECRECY, EVENT_SPREAD, EVENT_STAGE, METRIC_TREND, SEED_MATURITY, 规范化渠道值, 迁移枚举值 } from './schema';
+import { 清洗24点 } from './时间校验';
 
 export const REGION_LIMIT = 16;
 export const TREND_LIMIT = 8;
@@ -156,8 +157,10 @@ export interface 表单字段 {
   multiline?: boolean;
 }
 
+const 非维护字段 = (fs: readonly 字段定义[]) => fs.filter(f => f.键 !== '更新于' && f.键 !== '创建于');
+
 export const 表单定义 = (l: 世界层定义): 表单字段[] =>
-  全部字段(l).map(f => ({ key: f.键, label: 字段标签(f), enum: f.枚举, multiline: f.多行 }));
+  非维护字段(全部字段(l)).map(f => ({ key: f.键, label: 字段标签(f), enum: f.枚举, multiline: f.多行 }));
 
 function 取原始(f: 字段定义, raw: Record<string, unknown>, alias = true): unknown {
   if (f.键 in raw && raw[f.键] !== undefined) return raw[f.键];
@@ -269,7 +272,7 @@ export function 规范化事件字段(
     let 值 = 文本(原值);
     if (字段.键 === '时间' || 字段.键 === '开始时间' || 字段.键 === '结束时间' || 字段.键 === '公开时间') {
       if (字段.键 === '时间' && !值 && 非快照) 值 = 文本(选项.世界时间);
-      值 = 值.replace(/(^|[\s·T日号])24:00(?=[^\d]|$)/g, '$123:59');
+      值 = 清洗24点(值);
     }
     if (!值 && 非快照 && 字段.缺省) 值 = 字段.缺省;
     // 非枚举字段的归一化（如 可复发）也要走，否则 true 会被原样写成 "true"

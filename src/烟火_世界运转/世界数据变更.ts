@@ -1,6 +1,6 @@
 import { parse as parseJson5 } from 'json5';
 import type { WorldData, WorldEvent, WorldFaction, 世界历法 } from './schema';
-import { EVENT_STAGE, 是世界历法 } from './schema';
+import { EVENT_STAGE, 安全键名, 是世界历法 } from './schema';
 import { getSettings } from './settings';
 import { clearAllData, emptyData, saveData, useDiffStore, useStateStore } from './state';
 import { syncWorldbookEntry } from './inject';
@@ -8,8 +8,8 @@ import { useHost } from './host';
 import { 世界状态存档, sanitizeSnapshot } from './保存世界状态';
 import { toastWarning } from './toast';
 import { pickEnum, 签事件id, 有世界数据, 重写事件引用 } from './世界数据';
-import type { 世界层名, 世界条目层 } from './世界字段表';
-import { EVENT_LIMIT, 取层, 字段值, 内容字段, 全部字段, 规范化事件字段, type 字段定义 } from './世界字段表';
+import { EVENT_LIMIT, 取层, 字段值, 内容字段, 全部字段, 规范化事件字段, type 世界层名, type 世界条目层, type 字段定义 } from './世界字段表';
+import { 清洗24点 } from './时间校验';
 
 export type { 世界条目层 };
 
@@ -50,11 +50,7 @@ export function 建世界数据环境(): 世界数据环境 {
 
 // 手改/模板入口：NaN / Infinity 不许被 String() 写成 "NaN"/"Infinity" 落进存档 —— 统一当空串（与本地"不抛错、给空值"的风格一致）
 const 文本 = (v: unknown) => (typeof v === 'number' && !Number.isFinite(v) ? '' : String(v ?? '').trim());
-// 24:00 与 00:00 同义但会让"同一天内已过时刻"判断失效：统一清洗成 23:59（与时间校验/模型路径同正则）
-const 清洗24点 = (v: string) => v.replace(/(^|[\s·T日号])24:00(?=[^\d]|$)/g, '$123:59');
 const 需清洗时间的键 = new Set(['时间', '开始时间', '结束时间', '公开时间', '下次判定时间']);
-// 对象键安全：非空且不是 __proto__ / constructor / prototype（这三个当键名赋值会改原型或撞内置成员）
-const 安全键名 = (k: unknown): k is string => typeof k === 'string' && k.trim().length > 0 && k !== '__proto__' && k !== 'constructor' && k !== 'prototype';
 const 拒绝 = (data: WorldData, reason: string): 变更返回 => ({ 数据: data, 说明: '', 拒绝: reason });
 const 构条目 = (defs: ReturnType<typeof 全部字段>, raw: Record<string, any>, old: Record<string, any> = {}, nameKey = '', name?: string): Record<string, string> =>
   Object.fromEntries(defs.flatMap(f => {
@@ -217,6 +213,11 @@ export function 保存世界条目(
   if (层 === '暗线' || 层 === '日程') {
     维护时间戳(item, idx >= 0 ? oldItem : undefined, def.字段, 清洗24点(文本(数据.世界.时间)), idx < 0, 层 === '暗线' ? 文本(基准?.创建于) : '');
   }
+  if (层 === '暗线' && (item.成熟度 === '已发生' || item.成熟度 === '已失效')) {
+    if (idx >= 0) list.splice(idx, 1);
+    const archived = [...(数据.已失效暗线 ?? []).filter(e => e.标题 !== name), item as any];
+    return 落盘并同步({ ...数据, 暗线: list, 已失效暗线: archived } as WorldData, 环境, `已保存${层}「${name}」`);
+  }
   if (idx >= 0) list[idx] = item;
   else list.push(item);
   return 落盘并同步({ ...数据, [层]: list } as WorldData, 环境, `已保存${层}「${name}」`);
@@ -249,9 +250,8 @@ export function 保存事件(数据: WorldData, 草稿: WorldEvent, 环境: 世�
   const f = 只写改动(草稿 as Record<string, any>, 基准 as Record<string, any> | undefined, cur);
   const stage = pickEnum(f.阶段, EVENT_STAGE, '进行中');
   const toActive = stage !== '已结束';
-  const bucket = toActive ? active : ended;
-  const bi = toActive ? ai : ei;
-  if (bucket.some((e, i) => e.标题 === title && i !== bi)) return 拒绝(数据, `已有同名事件「${title}」, 请改个标题`);
+  const dup = active.some((e, i) => e.标题 === title && i !== ai) || ended.some((e, i) => e.标题 === title && i !== ei);
+  if (dup) return 拒绝(数据, `已有同名事件「${title}」, 请改个标题`);
   if (toActive && ai < 0 && active.length >= EVENT_LIMIT) return 拒绝(数据, `事件最多 ${EVENT_LIMIT} 条, 请先删掉一条再添加`);
 
   const evFields = 规范化事件字段({ ...cur, ...f, 阶段: stage }, '手改', { 世界时间: 数据.世界.时间 });

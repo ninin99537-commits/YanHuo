@@ -347,7 +347,13 @@ function clearWorld() {
     return;
   }
   confirmClear.value = false;
-  toastSuccess(清空世界(建世界数据环境()).说明);
+  try {
+    const res = 清空世界(建世界数据环境());
+    if (res.拒绝) toastWarning(res.拒绝, '烟火');
+    else toastSuccess(res.说明);
+  } catch (e) {
+    toastWarning(`清空世界失败：${e instanceof Error ? e.message : String(e)}`, '烟火');
+  }
 }
 
 const showKey = ref(false);
@@ -599,7 +605,7 @@ const 世界档案段 = computed(() => [
 <div class="yh-set-col">
 <h3 class="yh-col-title">世界书与标签</h3>
 <div class="yh-toggles">
-<label class="yh-toggle"><input v-model="settings.运转.读取世界书" type="checkbox" /><span class="yh-toggle-track"></span><span class="yh-toggle-text">给世界引擎注入世界书<em>与主AI相同的激活方式，主AI读到什么它读到什么</em></span></label>
+<label class="yh-toggle"><input v-model="settings.运转.读取世界书" type="checkbox" /><span class="yh-toggle-track"></span><span class="yh-toggle-text">给世界引擎注入世界书<em>使用同款激活算法独立重扫世界书；不核实主AI最终激活集合，结果可能不同</em></span></label>
 <label class="yh-toggle"><input v-model="settings.运转.读取全局世界书" type="checkbox" /><span class="yh-toggle-track"></span><span class="yh-toggle-text">包含全局世界书<em>默认只读角色卡与聊天绑定的世界书</em></span></label>
 </div>
 <label class="yh-field"><span class="yh-field-label">世界书排除条目（每行一条）</span><textarea v-model="worldbookExcludeText" class="yh-input yh-textarea" rows="3" placeholder="标题里含这些字就排除，如&#10;[mvu_update]"></textarea></label>

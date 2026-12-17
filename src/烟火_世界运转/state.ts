@@ -11,6 +11,7 @@ import {
   SNAPSHOT_LIMIT,
   STORAGE_KEY,
   writeStateSnapshot,
+  最近读取失败,
 } from './保存世界状态';
 import { useHost } from './host';
 import type { WorldData } from './schema';
@@ -21,7 +22,16 @@ export { clearAllData, DATA_VERSION, discardSnapshotAt, emptyData, loadData, sav
 
 export const useStateStore = defineStore('yanhuo-state', () => {
   const data = ref<WorldData>(loadData());
-  return { data, reload: () => { data.value = loadData(); }, save: () => { saveData(data.value); } };
+  return {
+    data,
+    reload: () => {
+      const next = loadData();
+      // 读档失败时保留旧数据：一次读失败不能把界面清成空世界（空世界会让世界书同步删掉烟火条目）
+      if (最近读取失败()) { console.warn('[烟火] 读取世界状态失败，界面保留上一份数据，本次不刷新'); return; }
+      data.value = next;
+    },
+    save: () => { saveData(data.value); },
+  };
 });
 
 export interface DebugLog {

@@ -18,17 +18,27 @@ const 清洗24点 = (v: string) => v.replace(/(^|[\s·T日号])24:00(?=[^\d]|$)/
 const 对象 = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 const 文本 = (v: unknown, f = '字段'): string => {
   if (v != null && typeof v === 'object') throw Error(`「${f}」应为完整文本，不接受对象或数组`);
+  // NaN / Infinity 不许被 String() 写成 "NaN"/"Infinity" 落进存档 —— AI 路径会校验失败重试，快照/模板路径由上层捕获
+  if (typeof v === 'number' && !Number.isFinite(v)) throw Error(`「${f}」不接受 NaN/Infinity`);
   return String(v ?? '').trim();
 };
+// 对象键安全：非空且不是 __proto__ / constructor / prototype —— 这三个当键名赋值会改原型或撞内置成员
+const 安全键名 = (k: unknown): k is string => typeof k === 'string' && k.trim().length > 0 && k !== '__proto__' && k !== 'constructor' && k !== 'prototype';
+const 有键 = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
 const 合并文本 = (v: unknown, old: string | undefined, f: string) => {
   if (v === null) return '';
   const t = 文本(v, f);
   return !t || (f === '背景' && 占位词(t)) ? old ?? '' : t;
 };
 const 取字段合并 = (raw: Record<string, unknown>, old: Record<string, any> | undefined, fs: string[]) =>
-  Object.fromEntries(fs.map(f => [f, 合并文本(f in raw ? raw[f] : undefined, old?.[f], f)]));
+  Object.fromEntries(fs.map(f => [f, 合并文本(有键(raw, f) ? raw[f] : undefined, old?.[f], f)]));
 const 层内容有变 = (l: 世界层定义, next: Record<string, any>, old: Record<string, any> | undefined): boolean =>
   !old || l.字段.some(f => f.键 !== '更新于' && f.键 !== '创建于' && 文本(next[f.键]) !== 文本(old[f.键]));
+/** 脚本强制维护时间戳：内容有变 → 本轮世界时间；无变化 → 沿用旧值（空则不落键）；新条目 → 本轮世界时间。模型给的值一律不采用 */
+const 盖时间戳 = (next: Record<string, any>, old: Record<string, any> | undefined, l: 世界层定义, time: string): void => {
+  const u = !old || 层内容有变(l, next, old) ? time : 文本(old?.更新于);
+  if (u) next.更新于 = u; else delete next.更新于;
+};
 const 取主城 = (k: string) => { const p = k.split(/[/／]/).map(s => s.trim()).filter(Boolean); return p.length > 1 ? p[0] : ''; };
 const 切双字词 = (s: string) => { const c = s.replace(/[^\u4e00-\u9fa5a-zA-Z0-9]/g, ''); return Array.from({ length: Math.max(0, c.length - 1) }, (_, i) => c.slice(i, i + 2)); };
 
@@ -36,7 +46,12 @@ export function normalizeEvent(raw: any, worldTime: string, old?: WorldEvent): (
   if (!对象(raw)) return null;
   const src: Record<string, unknown> = {};
   for (const f of 事件层.字段) {
-    const k = [f.键, ...(f.别名 ?? []), ...(f.旧名 ?? [])].find(n => n in raw && raw[n] !== undefined);
+    const k = [f.键, ...(f.别名 ?? []), ...(f.旧名 ?? [])].find(n => 有键(raw, n) && raw[n] !== undefined);
+    // 标题/描述 显式 null：旧值优先（否则 描述:null 会变成缺省「（无描述）」、标题:null 会让整条被丢）
+    if (k !== undefined && raw[k] === null && old && (f.键 === '标题' || f.键 === '描述')) {
+      src[f.键] = (old as any)[f.键];
+      continue;
+    }
     if (k !== undefined && raw[k] === null) {
       src[f.键] = f.枚举 ? (old ? (old as any)[f.键] : undefined) : '';
       continue;
@@ -48,11 +63,13 @@ export function normalizeEvent(raw: any, worldTime: string, old?: WorldEvent): (
       ? 合并文本(v, (old as any)?.[f.键], f.键)
       : f.键 === '背景' ? 合并文本(v, old?.背景, f.键) : v;
   }
+  // 旧事件一律沿用旧标题：id 是身份，标题跟着 id 走 —— 模型改标题只会造成改名冲突或"认领错人"
+  if (old) src.标题 = old.标题;
   const fields = 规范化事件字段(src, 'AI', { 世界时间: worldTime });
   if (!fields) return null;
   const opt: Record<string, string> = {};
   for (const k of ['结束原因', '等待条件', '下次判定时间']) {
-    const t = 合并文本(k in raw ? raw[k] : undefined, (old as any)?.[k], k);
+    const t = 合并文本(有键(raw, k) ? raw[k] : undefined, (old as any)?.[k], k);
     if (t) opt[k] = t;
   }
   if (opt.下次判定时间) opt.下次判定时间 = 清洗24点(opt.下次判定时间);
@@ -65,7 +82,7 @@ export function normalizeLayer(raw: unknown, old: Record<string, any>, limit: nu
   if (!对象(raw)) return out;
   for (const [n, item] of Object.entries(raw)) {
     const k = 文本(n);
-    if (k && 对象(item) && (k in out || Object.keys(out).length < limit)) out[k] = 取字段合并(item, old[k], fields);
+    if (安全键名(k) && 对象(item) && (有键(out, k) || Object.keys(out).length < limit)) out[k] = 取字段合并(item, old[k], fields);
   }
   return out;
 }
@@ -148,10 +165,10 @@ function 合并可归档层<T extends Record<string, any>, A extends { 名称: s
   if (cfg.enabled === false || !对象(cfg.rawMap)) return { active, archived };
   for (const [rn, raw] of Object.entries(cfg.rawMap)) {
     const n = 文本(rn);
-    if (!n || !对象(raw)) continue;
+    if (!安全键名(n) || !对象(raw)) continue;
     const st = 文本(raw.状态);
     if (cfg.endRe.test(st)) {
-      const w = cfg.endWord(st), old = active[n], reason = cfg.reason(raw);
+      const w = cfg.endWord(st), old = 有键(active, n) ? active[n] : undefined, reason = cfg.reason(raw);
       if (!old) { notes.push(`${cfg.label}「${n}」不在活跃清单里，无法直接判${w}`); continue; }
       if (!reason) { notes.push(`${cfg.label}「${n}」${w}缺少完整结束原因，原${cfg.label}保留`); continue; }
       const merged = cfg.merge(raw, old);
@@ -159,9 +176,9 @@ function 合并可归档层<T extends Record<string, any>, A extends { 名称: s
       if (!archNames.has(n)) { archived.push(cfg.toArchived(n, merged, reason, st)); archNames.add(n); }
       continue;
     }
-    if (!(n in active) && archNames.has(n)) { notes.push(cfg.reviveMsg(n)); continue; }
-    if (!(n in active) && Object.keys(active).length >= cfg.limit) { notes.push(cfg.fullMsg(n)); continue; }
-    const old = cfg.oldMap?.[n], next = cfg.merge(raw, old);
+    if (!有键(active, n) && archNames.has(n)) { notes.push(cfg.reviveMsg(n)); continue; }
+    if (!有键(active, n) && Object.keys(active).length >= cfg.limit) { notes.push(cfg.fullMsg(n)); continue; }
+    const old = cfg.oldMap && 有键(cfg.oldMap, n) ? cfg.oldMap[n] : undefined, next = cfg.merge(raw, old);
     cfg.onActive?.(next, old);
     active[n] = next;
   }
@@ -186,13 +203,16 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
   const byId = new Map(oldEvents.filter(e => e.id).map(e => [e.id, e]));
   const byTitle = new Map(oldEvents.map(e => [e.标题, e]));
   const ended = [...(oldData.已结束 ?? [])];
+  const endedIds = new Set(ended.map(e => e.id).filter(Boolean));
   const used = new Set<WorldEvent>(), updated = new Map<WorldEvent, WorldEvent>(), newborn: WorldEvent[] = [], seen = new Set<string>();
   const workIds = options.工作事件 ? new Set(options.工作事件) : null;
 
   for (const raw of parsed.事件) {
     if (!对象(raw)) { notes.push('跳过非对象的事件候选'); continue; }
     const title = 文本(raw.标题 ?? raw.事件), rawId = 文本(raw.id ?? raw.标识);
-    const old = byId.get(rawId) ?? byTitle.get(title);
+    // id 命中活跃事件 → 认它；否则只有"没给 id / 这个 id 不是已结束事件"时才按标题认领
+    // （否则「错误 id 指向已结束事件 + 标题命中另一条活跃事件」会把那条活跃事件结案）
+    const old = byId.get(rawId) ?? ((!rawId || !endedIds.has(rawId)) ? byTitle.get(title) : undefined);
     if (old && used.has(old)) { notes.push(`重复认领「${old.标题}」，只接受一份完整更新`); continue; }
     const endedIdx = !old ? ended.findIndex(e => (rawId && e.id === rawId) || (title && e.标题 === title)) : -1;
     if (!old && endedIdx >= 0) {
@@ -276,7 +296,7 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
     for (const k of has) { const c = 取主城(k); if (c) cityCnt.set(c, (cityCnt.get(c) ?? 0) + 1); }
     for (const [rn, item] of Object.entries(parsed.地区)) {
       const k = 文本(rn);
-      if (!k || !对象(item)) continue;
+      if (!安全键名(k) || !对象(item)) continue;
       if (!has.has(k)) {
         const c = 取主城(k);
         if (c && (cityCnt.get(c) ?? 0) >= 3) { notes.push(`地区「${k}」所属主城「${c}」已有 ${cityCnt.get(c)} 个子片区，跳过细碎里坊建档以留出外部宏观地区槽位`); continue; }
@@ -288,8 +308,9 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
   const rLayer = 取层('地区');
   const regions: Record<string, WorldRegion> = { ...(oldData.地区 ?? {}) };
   for (const [n, item] of Object.entries(fRegions)) {
-    if (!(n in regions) && Object.keys(regions).length >= rLayer.容量) continue;
-    const o = oldData.地区?.[n];
+    if (!安全键名(n)) continue;
+    if (!有键(regions, n) && Object.keys(regions).length >= rLayer.容量) continue;
+    const o = oldData.地区 && 有键(oldData.地区, n) ? oldData.地区[n] : undefined;
     const next = 沿用条目<Record<string, string>>(rLayer, item, o as any) as unknown as WorldRegion;
     const u = !o || next.局势 !== o.局势 ? time : (o?.更新于 ?? '');
     if (u) next.更新于 = u;
@@ -303,29 +324,32 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
     reviveMsg: n => `形势「${n}」已经平息，未因旧回忆重开`, fullMsg: n => `形势「${n}」暂无新名额，旧形势不被挤掉`,
     reason: r => 文本(r.结束原因 ?? r.平息原因), merge: (r, o) => 沿用条目(tLayer, r, o as any) as unknown as WorldTrend,
     toArchived: (n, m, reason) => ({ 名称: n, ...m, 平息时间: time, 结束原因: reason }),
-    onActive: (next, old) => { if (层内容有变(tLayer, next, old) && time) next.更新于 = time; },
+    onActive: (next, old) => 盖时间戳(next, old, tLayer, time),
   }, notes);
 
   const mLayer = 取层('指标'), metrics: Record<string, WorldMetric> = {}, stopped = new Set<string>(), mClean: Record<string, any> = {};
   if (options.运转?.世界指标 !== false && 对象(parsed.指标)) {
     for (const [rn, r] of Object.entries(parsed.指标)) {
       const n = 文本(rn);
-      if (!n || !对象(r)) continue;
-      if (停用状态.test(文本(r.状态))) { if (n in (oldData.指标 ?? {})) { stopped.add(n); notes.push(`指标「${n}」已停用并移出活跃清单`); } continue; }
+      if (!安全键名(n) || !对象(r)) continue;
+      if (停用状态.test(文本(r.状态))) { if (有键(oldData.指标 ?? {}, n)) { stopped.add(n); notes.push(`指标「${n}」已停用并移出活跃清单`); } continue; }
       mClean[n] = r;
     }
   }
   for (const [n, entry] of Object.entries(oldData.指标 ?? {})) {
+    if (!安全键名(n)) continue;
     if (options.运转?.世界指标 !== false && stopped.has(n)) continue;
     metrics[n] = 规范化条目<WorldMetric>(mLayer, entry as any);
   }
   if (options.运转?.世界指标 !== false) {
     for (const [n, r] of Object.entries(mClean)) {
-      if (!(n in metrics) && Object.keys(metrics).length >= mLayer.容量) continue;
-      const old = oldData.指标?.[n];
+      if (!安全键名(n)) continue;
+      if (!有键(metrics, n) && Object.keys(metrics).length >= mLayer.容量) continue;
+      const old = oldData.指标 && 有键(oldData.指标, n) ? oldData.指标[n] : undefined;
       const val = 沿用条目(mLayer, r, old as any) as unknown as WorldMetric;
-      if (old && old.值 === val.值) val.趋势 = old.趋势;
-      if (层内容有变(mLayer, val, old) && time) val.更新于 = time;
+      // 趋势锁：值与数值都没变才锁住旧趋势（只比 值 会让「数值变了但值文案没变」被误锁）
+      if (old && old.值 === val.值 && (old.数值 ?? '') === (val.数值 ?? '')) val.趋势 = old.趋势;
+      盖时间戳(val as unknown as Record<string, any>, old, mLayer, time);
       metrics[n] = val;
     }
   }
@@ -339,18 +363,17 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
     seedSeen.add(n);
     const old = oldSeeds.get(n);
     const baseSeed = 沿用条目(sLayer, { ...raw, 标题: n }, old as any) as unknown as WorldSeed;
-    const stop = 合并文本('结束原因' in raw ? raw.结束原因 : undefined, old?.结束原因, '结束原因');
+    // 终止原因：模型可能只写「变化」，与下面放行判据（raw.结束原因 ?? raw.变化）保持同源
+    const stop = 合并文本(有键(raw, '结束原因') && raw.结束原因 !== null ? raw.结束原因 : raw.变化, old?.结束原因, '结束原因');
     const item: WorldSeed = {
       ...baseSeed,
       成熟度: pickEnum(raw.成熟度, SEED_MATURITY, old?.成熟度 ?? '酝酿'),
       ...(stop ? { 结束原因: stop } : {}),
     };
-    if (!old) {
-      if (!item.创建于 && time) item.创建于 = time;
-      if (time) item.更新于 = time;
-    } else if (层内容有变(sLayer, item, old) && time) {
-      item.更新于 = time;
-    }
+    // 创建于/更新于 由脚本维护：旧条目创建于沿用旧值（不采用模型伪造），新条目取本轮世界时间
+    const created = old ? (文本(old.创建于) || time) : time;
+    if (created) item.创建于 = created; else delete item.创建于;
+    盖时间戳(item as unknown as Record<string, any>, old, sLayer, time);
     const idx = seeds.findIndex(e => e.标题 === n);
     if (item.成熟度 === '已发生' || item.成熟度 === '已失效') {
       if (!old || !文本(raw.结束原因 ?? raw.变化)) { notes.push(`暗线「${n}」终止缺少依据，原线头保留`); continue; }
@@ -391,7 +414,7 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
       const item = 沿用条目(oLayer, { ...r, 名称: n }, o as any) as unknown as WorldOccasion;
       if (item.时间) item.时间 = 清洗24点(item.时间);
       if (!item.范围) delete item.范围;
-      if (层内容有变(oLayer, item, o) && time) item.更新于 = time;
+      盖时间戳(item as unknown as Record<string, any>, o, oLayer, time);
       if (!o && /^(?:每天|每日|日常|天天)$/.test(item.周期)) { notes.push(`日程「${n}」周期为每天/每日例行作息，不占用公共日程槽位`); continue; }
       const idx = occasions.findIndex(e => e.名称 === n);
       if (idx >= 0) occasions[idx] = item;
@@ -419,20 +442,20 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
     }).sort((a, b) => (解析日期(a.时间)?.天 ?? Infinity) - (解析日期(b.时间)?.天 ?? Infinity));
   }
 
-  const loc = '主角所在' in parsed.世界 && parsed.世界.主角所在 === null
+  const loc = 有键(parsed.世界, '主角所在') && parsed.世界.主角所在 === null
     ? ''
     : 定主角所在(parsed.世界.主角所在, oldData.世界.主角所在, Object.keys(regions), options.正文);
-  const rawCal = '历法' in parsed.世界 ? parsed.世界.历法 : undefined;
+  const rawCal = 有键(parsed.世界, '历法') ? parsed.世界.历法 : undefined;
   const calStr = rawCal === null ? '' : 文本(rawCal, '世界.历法');
   const cal: 世界历法 | undefined = rawCal === null ? undefined : (是世界历法(calStr) ? calStr : oldData.世界.历法);
-  const era = 合并文本('纪元' in parsed.世界 ? parsed.世界.纪元 : undefined, oldData.世界.纪元, '纪元');
-  const 天时 = 合并文本('天时' in parsed.世界 ? parsed.世界.天时 : undefined, oldData.世界.天时, '天时');
+  const era = 合并文本(有键(parsed.世界, '纪元') ? parsed.世界.纪元 : undefined, oldData.世界.纪元, '纪元');
+  const 天时 = 合并文本(有键(parsed.世界, '天时') ? parsed.世界.天时 : undefined, oldData.世界.天时, '天时');
   return {
     ...oldData,
     世界: {
       时间: time,
       ...(loc ? { 主角所在: loc } : {}),
-      氛围: 合并文本('氛围' in parsed.世界 ? parsed.世界.氛围 : undefined, oldData.世界.氛围, '氛围'),
+      氛围: 合并文本(有键(parsed.世界, '氛围') ? parsed.世界.氛围 : undefined, oldData.世界.氛围, '氛围'),
       ...(cal ? { 历法: cal } : {}),
       ...(era ? { 纪元: era } : {}),
       ...(天时 ? { 天时 } : {}),
@@ -443,6 +466,71 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
     ...(archivedTrends.length ? { 已平息形势: archivedTrends } : {}),
     维护备注: notes,
   };
+}
+
+// 手动重命名/移除事件后的引用级联：替换表命中 string → 改写，null → 删除；未命中保留；去重。
+// 只处理 事件/已结束 的前因、后果 与 暗线/已失效暗线 的关联事件；不碰 源暗线/关联形势/自由文本。
+// 不修改入参的数组或条目：只在有变化时拷贝涉及的数组/条目，没有变化直接返回原数据。
+export function 重写事件引用(数据: WorldData, 替换: ReadonlyMap<string, string | null>): { 数据: WorldData; 处数: number } {
+  let 处数 = 0;
+  const 重写值 = (原: unknown): unknown => {
+    if (typeof 原 !== 'string' || !原) return 原;
+    const tokens = 原.split(/[、,，;；\s]+/).filter(Boolean);
+    if (!tokens.length) return 原;
+    let 有变 = false;
+    const 见过 = new Set<string>();
+    const 结果: string[] = [];
+    for (const t of tokens) {
+      let n = t;
+      if (替换.has(t)) {
+        const r = 替换.get(t);
+        if (r === null || r === undefined) { 有变 = true; continue; }
+        n = r;
+      }
+      if (n !== t) 有变 = true;
+      if (!n) { 有变 = true; continue; }
+      if (见过.has(n)) { 有变 = true; continue; }
+      见过.add(n);
+      结果.push(n);
+    }
+    return 有变 ? 结果.join('、') : 原;
+  };
+  const 重写列表 = <T extends object>(列表: T[] | undefined, 字段们: readonly string[]): T[] | undefined => {
+    if (!Array.isArray(列表)) return 列表;
+    let 新列表: T[] | null = null;
+    for (let i = 0; i < 列表.length; i++) {
+      const 原条目 = 列表[i] as Record<string, any> | null;
+      if (!原条目 || typeof 原条目 !== 'object') continue;
+      let 新条目: Record<string, any> | null = null;
+      for (const k of 字段们) {
+        const 原值 = 原条目[k];
+        if (typeof 原值 !== 'string') continue;
+        const 新值 = 重写值(原值);
+        if (新值 !== 原值) {
+          if (!新条目) 新条目 = { ...原条目 };
+          新条目[k] = 新值;
+          处数++;
+        }
+      }
+      if (新条目) {
+        if (!新列表) 新列表 = [...列表];
+        新列表[i] = 新条目 as T;
+      }
+    }
+    return 新列表 ?? 列表;
+  };
+
+  const 事件们 = 重写列表(数据.事件, ['前因', '后果']);
+  const 已结束们 = 重写列表(数据.已结束, ['前因', '后果']);
+  const 暗线们 = 重写列表(数据.暗线, ['关联事件']);
+  const 已失效暗线们 = 数据.已失效暗线 === undefined ? undefined : 重写列表(数据.已失效暗线, ['关联事件']);
+  if (!处数) return { 数据, 处数: 0 };
+  const next: WorldData = { ...数据 };
+  if (事件们 !== 数据.事件) next.事件 = 事件们 as WorldEvent[];
+  if (已结束们 !== 数据.已结束) next.已结束 = 已结束们 as WorldEvent[];
+  if (暗线们 !== 数据.暗线) next.暗线 = 暗线们 as WorldData['暗线'];
+  if (已失效暗线们 !== 数据.已失效暗线) next.已失效暗线 = 已失效暗线们 as WorldData['已失效暗线'];
+  return { 数据: next, 处数 };
 }
 
 export function 事件账目(oldEvents: WorldEvent[], newEvents: WorldEvent[]) {

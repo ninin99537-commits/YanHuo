@@ -1,7 +1,7 @@
 import { useHost } from './host';
 import type { Settings, WorldData } from './schema';
 import { WORLDBOOK_ENTRY_NAME } from './state';
-import { 构建公开摘要, 构建绿灯条目, type 绿灯条目 } from './公开摘要';
+import { 构建公开摘要, 构建绿灯条目, type 公开摘要结果, type 绿灯条目 } from './公开摘要';
 import { 有世界数据 } from './世界数据';
 import { toastWarning } from './toast';
 import { 串行写世界书 } from '../共用/世界书锁';
@@ -47,7 +47,7 @@ const 建条目 = (name: string, content: string, type: 'constant' | 'selective'
 });
 
 let warnedNoWorldbook = false;
-export interface 世界书同步结果 { 状态: '已同步' | '已停用' | '待同步'; 说明: string; }
+export interface 世界书同步结果 { 状态: '已同步' | '已停用' | '待同步'; 说明: string; 摘要?: 公开摘要结果; }
 
 function 收集可清理世界书(host: ReturnType<typeof useHost>): string[] {
   const names: string[] = [];
@@ -164,7 +164,8 @@ export async function syncWorldbookEntry(data: WorldData, enabled: boolean, sett
       });
       if (toCreate.length) await useHost().worldbook.create(targetBook, toCreate);
       warnedNoWorldbook = false;
-      return { 状态: '已同步' as const, 说明: `公开摘要已同步到${目标}「${targetBook}」${greens.length ? `（含 ${greens.length} 条绿灯档案）` : ''}` };
+      // 摘要随结果带出，调用方不必再算一遍（它就是这一份 data 算出来的）
+      return { 状态: '已同步' as const, 说明: `公开摘要已同步到${目标}「${targetBook}」${greens.length ? `（含 ${greens.length} 条绿灯档案）` : ''}`, 摘要: summary };
     });
 
     if (result.状态 === '已同步' && 仍属当前()) {

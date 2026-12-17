@@ -76,7 +76,9 @@ export function 打开组织会话(数据: WorldData, 名: string): 组织编辑
     别名: old.别名 ?? '',
     公开性: old.公开性 ?? '公开',
   };
-  return { 目标: { 种类: '组织', 名: name }, 基准: klona(old), 原稿: klona(norm), 草稿: klona(norm) };
+  // 基准与草稿采用同一缺省公开性：后台推进把公开性改成保密后，手改其它字段不会被「基准缺键」误判成改动而冲回公开
+  const 基准: WorldFaction = { ...klona(old), 公开性: old.公开性 ?? '公开' };
+  return { 目标: { 种类: '组织', 名: name }, 基准: klona(基准), 原稿: klona(norm), 草稿: klona(norm) };
 }
 
 export function 打开概述会话(数据: WorldData): 概述编辑会话 {

@@ -2,12 +2,17 @@ import { z } from 'zod';
 import { 提示条模式列表, 提示条模式默认 } from '../共用/提示条';
 import _ from 'lodash';
 
+const 空串转未定义 = (v: unknown) => (typeof v === 'string' && v.trim() === '' ? undefined : v);
 const 限整 = (def: number, min: number, max?: number) =>
-  z.coerce.number().default(def).transform(v => {
-    const n = Math.round(v);
-    return max === undefined ? Math.max(min, n) : Math.max(min, Math.min(max, n));
-  });
-const 选整 = (min: number, max: number) => z.coerce.number().int().min(min).max(max).optional();
+  z.preprocess(
+    空串转未定义,
+    z.coerce.number().default(def).transform(v => {
+      const n = Math.round(v);
+      return max === undefined ? Math.max(min, n) : Math.max(min, Math.min(max, n));
+    }),
+  );
+const 选整 = (min: number, max: number) =>
+  z.preprocess(空串转未定义, z.coerce.number().int().min(min).max(max).optional());
 const bool = (d: boolean) => z.boolean().default(d);
 const str = (d = '') => z.string().default(d);
 
@@ -18,7 +23,7 @@ export const ApiConfigSchema = z.object({
   模型列表: z.array(z.string()).default([]),
   直连: bool(true),
   流式: bool(false),
-  温度: z.coerce.number().default(0.8).transform(v => _.clamp(v, 0, 2)),
+  温度: z.preprocess(空串转未定义, z.coerce.number().default(0.8).transform(v => _.clamp(v, 0, 2))),
   最大token: 限整(60000, 1, 131072),
 }).prefault({});
 export type ApiConfig = z.infer<typeof ApiConfigSchema>;
@@ -38,7 +43,10 @@ export const SettingsSchema = z.object({
     语义去重: bool(true),
     后置质检: bool(true),
     质检处置: z.enum(['仅告警', '回退命中']).default('仅告警'),
-    拦截阈值: z.coerce.number().default(0.78).transform(v => Math.max(0.5, Math.min(0.98, Number.isFinite(v) ? v : 0.78))),
+    拦截阈值: z.preprocess(
+      空串转未定义,
+      z.coerce.number().default(0.78).transform(v => Math.max(0.5, Math.min(0.98, Number.isFinite(v) ? v : 0.78))),
+    ),
   }).prefault({}),
   运转: z.object({
     自动更新: bool(true),
@@ -195,7 +203,7 @@ export const 旧层名: Readonly<Record<string, string>> = {
 
 export const 旧字段名: Readonly<Record<string, string>> = {
   前情: '背景', 埋设: '线索', 当权者: '主事方', 对外关系: '外部关系',
-  头面人物: '负责人', 势力范围: '覆盖范围', 势力: '组织', 隐秘: '公开性',
+  头面人物: '负责人', 势力范围: '覆盖范围', 势力: '组织', 隐秘: '公开性', 关联大势: '关联形势',
 };
 
 function 搬键(obj: Record<string, unknown>, map: Readonly<Record<string, string>>): void {

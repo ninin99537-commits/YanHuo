@@ -3,7 +3,7 @@ import { chatCompletion, maskBaseUrl } from './api';
 import { buildTickMessages } from './prompts';
 import { getFreshSettings, getSettings } from './settings';
 import { useDebugStore, useDiffStore, useStateStore, useUpdatingStore } from './state';
-import { 世界状态存档, 绑定楼层, 归属仍有效, 诊断归属失效, type 楼层归属 } from './保存世界状态';
+import { 世界状态存档, 绑定楼层, 归属仍有效, 诊断归属失效, 最近读取失败, type 楼层归属 } from './保存世界状态';
 import { getActiveWorldbookBundle } from './worldbook-read';
 import { useHost } from './host';
 import { syncWorldbookEntry } from './inject';
@@ -119,6 +119,12 @@ export async function updateWorld(force = false): Promise<推进结果> {
     }
     const host = useHost();
     const saved = 世界状态存档.读取();
+    // 读档失败：拿到的 saved 是空世界，继续会请求/落盘一份空世界把现有存档覆盖掉 —— 一律跳过（force 也不放过）
+    if (最近读取失败()) {
+      const msg = '世界状态读取失败，本次跳过推进（不写入空状态）';
+      toastWarning(msg, '烟火');
+      return { 状态: '跳过', 说明: msg };
+    }
     const clearFloor = saved.清空截止 ?? (saved.清空层 > 0 ? saved.清空层 : null);
     const slow = !force && settings.运转.慢一步;
     const tail = 读取尾部可见AI(host, host.chat.lastMessageId(), slow ? 2 : 1, slow ? clearFloor : null);
@@ -133,7 +139,8 @@ export async function updateWorld(force = false): Promise<推进结果> {
     activeAnchor = anchor;
     if (!force && saved.处理到楼层 > anchor) return { 状态: '跳过', 说明: `楼层 #${anchor} 已包含在已处理进度（#${saved.处理到楼层}）内，不重复推进` };
     const 频率 = Math.max(1, settings.运转.更新频率 ?? 1);
-    if (!force && 频率 > 1) {
+    const 有先前进度 = typeof saved.处理到楼层 === 'number' && Number.isFinite(saved.处理到楼层) && saved.处理到楼层 >= 0;
+    if (!force && 频率 > 1 && 有先前进度) {
       const 上次 = Math.max(saved.锚点楼层, saved.处理到楼层);
       if (anchor - 上次 < 频率) return { 状态: '跳过', 说明: `距上次快照不足 ${频率} 层（上次 #${上次}，本轮 #${anchor}），等凑够 ${频率} 个消息楼层再推进` };
     }
@@ -141,11 +148,21 @@ export async function updateWorld(force = false): Promise<推进结果> {
     if (!origin.聊天) throw Error('当前聊天身份不可确认，未发起推进');
     // 手动重推只回滚"推进写下的那一份"；手改/模板导入的存档（写入来源非推进）不得被手动推进回滚
     const 可重推 = force && saved.锚点楼层 === anchor && saved.写入来源 === '推进';
-    const data = 可重推 ? 世界状态存档.重推基准(anchor) : saved;
-    const input = 收集推进输入(读取输入窗口(anchor, settings.运转.读取最近回复数, data.处理到楼层, data.锚点楼层 >= 0), {
+    // 重推基准也是一次读档：读失败同样不能用空世界继续（会覆盖现有存档）
+    const 基准 = 可重推 ? 世界状态存档.重推基准(anchor) : null;
+    if (可重推 && 最近读取失败()) {
+      const msg = '重推基准读取失败，本次跳过推进（不写入空状态）';
+      toastWarning(msg, '烟火');
+      return { 状态: '跳过', 说明: msg };
+    }
+    // 取不到更早的有效快照（锚点楼层 < 0 = 没有更早快照）时不能静默用空世界覆盖：按当前快照重推
+    const data = 基准 && 基准.锚点楼层 >= 0 ? 基准 : saved;
+    if (可重推 && !基准) console.warn('[烟火] 重推基准为空（没有更早的有效快照），本次按当前快照重推，不回滚');
+    const 输入有进度 = typeof data.处理到楼层 === 'number' && Number.isFinite(data.处理到楼层) && data.处理到楼层 >= 0;
+    const input = 收集推进输入(读取输入窗口(anchor, settings.运转.读取最近回复数, data.处理到楼层, data.锚点楼层 >= 0 && 输入有进度), {
       anchorFloor: anchor, recentCount: settings.运转.读取最近回复数,
       processedFloor: data.处理到楼层, clearFloor,
-      initialized: data.锚点楼层 >= 0, filter: createTextFilter(settings.标签),
+      initialized: data.锚点楼层 >= 0 && 输入有进度, filter: createTextFilter(settings.标签),
     });
     if (!input.recent.length) return { 状态: '跳过', 说明: input.warnings.join('\n') };
     if (!input.latestReply.trim()) return { 状态: '跳过', 说明: '本轮过滤后没有完整有效正文' };
@@ -277,9 +294,13 @@ export async function updateWorld(force = false): Promise<推进结果> {
     stage = '世界书同步';
     const current = getFreshSettings();
     const syncOrigin = 绑定楼层(anchor);
-    const synced = await syncWorldbookEntry(commit.数据, current.启用运转 && current.运转.注入世界书条目, current,
+    // 投影用「上一轮注入粘性」算，不拿本轮 selection 当粘性 —— 否则同一批事件每轮自我强化、永远换不掉
+    // （持久化的 commit.数据.上次注入 仍是本轮 selection，不改）
+    const 投影视图 = { ...commit.数据, 上次注入: data.上次注入 };
+    const synced = await syncWorldbookEntry(投影视图, current.启用运转 && current.运转.注入世界书条目, current,
       () => generation === run && !signal.aborted && 归属仍有效(syncOrigin));
-    const projection = 构建公开摘要(commit.数据, current);
+    // 同步时已经算过同一份视图的摘要，直接复用；只有同步没走到"已同步"（没算摘要）才自己算
+    const projection = synced.摘要 ?? 构建公开摘要(投影视图, current);
     if (projection.overTarget) {
       debug.record({ 备注: [...(debug.log?.备注 ?? notes), `公开摘要${projection.characters}字符超过目标${projection.targetCharacters}字符：完整条目未截断，不冒充token计数`] });
       toastWarning('公开摘要超过字符目标，内容仍完整保留；可调整整条摘要名额', '烟火');

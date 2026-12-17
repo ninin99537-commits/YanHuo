@@ -1,6 +1,7 @@
 import { klona } from 'klona';
 import type { Settings, WorldData, WorldEvent } from './schema';
 import { 调用决策接口, type 决策答案项 } from '../共用/决策接口';
+import { 规范化事件字段 } from './世界字段表';
 
 const 置信门槛 = 0.7;
 const 默认拦截阈值 = 0.78;
@@ -52,11 +53,14 @@ const 钳制阈值 = (settings: Settings | null | undefined): number => {
   return Number.isFinite(raw) ? Math.max(0.5, Math.min(0.98, raw)) : 默认拦截阈值;
 };
 const 百分 = (v: number): string => `${Math.round(v * 100)}%`;
+const 合法置信度 = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1;
+const 取自有 = <T>(m: Readonly<Record<string, T>>, k: string): T | undefined =>
+  (Object.prototype.hasOwnProperty.call(m, k) ? m[k] : undefined);
 
 function 解析Noul(ans: 决策答案项 | undefined, 阈值: number): 决策信号判定 | undefined {
   if (!ans || typeof ans !== 'object') return undefined;
   if (typeof ans.noul !== 'number' || !Number.isFinite(ans.noul)) return undefined;
-  if (typeof ans.confidence !== 'number' || !Number.isFinite(ans.confidence)) return undefined;
+  if (!合法置信度(ans.confidence)) return undefined;
   return {
     是: ans.noul >= 阈值 && ans.confidence >= 置信门槛,
     概率: ans.noul,
@@ -91,6 +95,30 @@ function 格式化事件全貌(e: WorldEvent): string {
     `结束原因=${e.结束原因 || '—'}`,
     `最近变化=${lastChange || '—'}`,
   ].join('；');
+}
+
+function 事件内容签名(e: WorldEvent): string {
+  let norm: Record<string, string> | null = null;
+  try {
+    norm = 规范化事件字段(e as unknown as Record<string, unknown>, '快照');
+  } catch {
+    norm = null;
+  }
+  const 字段: Record<string, string> = {};
+  if (norm) {
+    for (const k of Object.keys(norm).sort()) 字段[k] = norm[k];
+  }
+  const 附加: Record<string, string> = {};
+  for (const k of ['结束原因', '等待条件', '下次判定时间'] as const) {
+    const v = 文本((e as unknown as Record<string, unknown>)?.[k]);
+    if (v) 附加[k] = v;
+  }
+  const 演变 = Array.isArray(e?.演变)
+    ? e.演变
+        .filter(s => s && typeof s === 'object')
+        .map(s => ({ 时间: 文本(s.时间), 变化: 文本(s.变化) }))
+    : [];
+  return JSON.stringify({ id: 文本(e?.id), 字段, 附加, 演变 });
 }
 
 export function 决策已配置(settings: Settings): boolean {
@@ -199,15 +227,16 @@ export async function 执行前置决策(
 
     if (开前置信号) {
       const aSpan = answers.time_span;
-      if (aSpan && typeof aSpan === 'object' && typeof aSpan.choice === 'string' && typeof aSpan.confidence === 'number' && Number.isFinite(aSpan.confidence)) {
-        const tier = 跨度映射[aSpan.choice.trim()];
+      if (aSpan && typeof aSpan === 'object' && typeof aSpan.choice === 'string' && 合法置信度(aSpan.confidence)) {
+        const choice = aSpan.choice.trim();
+        const tier = 取自有(跨度映射, choice);
         if (tier) 时间跨度 = { 档: tier, 置信度: aSpan.confidence };
       }
       公共外溢 = 解析Noul(answers.world_spill, 阈值);
       曝光信号 = 解析Noul(answers.exposure_signal, 阈值);
       if (地区列表.length > 0) {
         const aPlace = answers.scene_place;
-        if (aPlace && typeof aPlace === 'object' && typeof aPlace.choice === 'string' && typeof aPlace.confidence === 'number' && Number.isFinite(aPlace.confidence) && aPlace.confidence >= 置信门槛) {
+        if (aPlace && typeof aPlace === 'object' && typeof aPlace.choice === 'string' && 合法置信度(aPlace.confidence) && aPlace.confidence >= 置信门槛) {
           const m = /^p_(\d+)$/.exec(aPlace.choice.trim());
           if (m) {
             const idx = Number(m[1]);
@@ -275,10 +304,10 @@ export async function 执行后置决策(
   const 新活跃 = Array.isArray(参数?.新数据?.事件) ? 参数.新数据.事件 : [];
   const 新已结束 = Array.isArray(参数?.新数据?.已结束) ? 参数.新数据.已结束 : [];
 
-  const 旧活跃表 = new Map<string, WorldEvent>();
-  for (const e of 旧活跃) { const k = 事件键(e); if (k) 旧活跃表.set(k, e); }
-  const 旧已结束表 = new Map<string, WorldEvent>();
-  for (const e of 旧已结束) { const k = 事件键(e); if (k) 旧已结束表.set(k, e); }
+  const 旧活跃表 = new Map<string, { ev: WorldEvent; sig: string }>();
+  for (const e of 旧活跃) { const k = 事件键(e); if (k) 旧活跃表.set(k, { ev: e, sig: 事件内容签名(e) }); }
+  const 旧已结束表 = new Map<string, { ev: WorldEvent; sig: string }>();
+  for (const e of 旧已结束) { const k = 事件键(e); if (k) 旧已结束表.set(k, { ev: e, sig: 事件内容签名(e) }); }
 
   type 变化记录 = { 类型: '新增' | '更新' | '了结'; 新: WorldEvent; 旧?: WorldEvent };
   const 新事件: WorldEvent[] = [];
@@ -290,20 +319,20 @@ export async function 执行后置决策(
       新事件.push(ev);
       变化项.push({ 类型: '新增', 新: ev });
     } else if (旧活跃表.has(k)) {
-      const oldEv = 旧活跃表.get(k)!;
-      if (JSON.stringify(oldEv) !== JSON.stringify(ev)) {
-        变化项.push({ 类型: '更新', 新: ev, 旧: oldEv });
+      const oldEntry = 旧活跃表.get(k)!;
+      if (oldEntry.sig !== 事件内容签名(ev)) {
+        变化项.push({ 类型: '更新', 新: ev, 旧: oldEntry.ev });
       }
     }
   }
   for (const ev of 新已结束) {
     const k = 事件键(ev);
     if (!旧已结束表.has(k)) {
-      变化项.push({ 类型: '了结', 新: ev, 旧: 旧活跃表.get(k) });
+      变化项.push({ 类型: '了结', 新: ev, 旧: 旧活跃表.get(k)?.ev });
     } else {
-      const oldEnd = 旧已结束表.get(k)!;
-      if (JSON.stringify(oldEnd) !== JSON.stringify(ev)) {
-        变化项.push({ 类型: '了结', 新: ev, 旧: oldEnd });
+      const oldEntry = 旧已结束表.get(k)!;
+      if (oldEntry.sig !== 事件内容签名(ev)) {
+        变化项.push({ 类型: '了结', 新: ev, 旧: oldEntry.ev });
       }
     }
   }
@@ -339,10 +368,10 @@ export async function 执行后置决策(
       none: '与下列旧事件/暗线都不是同一件事或延续',
     };
     旧活跃.forEach((e, j) => {
-      baseCriteria[`e_${j}`] = `旧事件「${e.标题}」（组织：${e.组织 || '—'}，地点：${e.地点 || '—'}，阶段：${e.阶段 || '—'}）：${e.描述 || '—'}`;
+      baseCriteria[`e_${j}`] = `见【现有活跃事态候选】e_${j}：${e.标题 || '—'}`;
     });
     旧暗线.forEach((s, k) => {
-      baseCriteria[`s_${k}`] = `暗线「${s.标题}」（成熟度：${s.成熟度 || '—'}，线索：${s.线索 || '—'}，指向：${s.指向 || '—'}）`;
+      baseCriteria[`s_${k}`] = `见【现有活跃暗线候选】s_${k}：${s.标题 || '—'}`;
     });
     新事件.forEach((ev, i) => {
       questions[`merge_${i}`] = {
@@ -377,7 +406,7 @@ export async function 执行后置决策(
       新事件.forEach((ev, i) => {
         const ans = answers[`merge_${i}`];
         if (!ans || typeof ans !== 'object' || typeof ans.choice !== 'string') return;
-        if (typeof ans.confidence !== 'number' || !Number.isFinite(ans.confidence) || ans.confidence < 置信门槛) return;
+        if (!合法置信度(ans.confidence) || ans.confidence < 置信门槛) return;
         const choice = ans.choice.trim();
         const em = /^e_(\d+)$/.exec(choice);
         if (em) {
@@ -460,11 +489,21 @@ function 合并新旧事件(当前旧: WorldEvent, 新条: WorldEvent): WorldEve
     const nv = srcNew[field];
     if (typeof nv !== 'string' || !nv.trim()) continue;
     // 合并是语义去重兜底，不能让“重复新事件”的默认值把旧事态往回拨或把保密意外翻公开
-    if (field === '阶段' && (阶段顺序[nv] ?? -1) < (阶段顺序[文本(当前旧.阶段)] ?? 0)) continue;
+    if (field === '阶段' && (取自有(阶段顺序, nv) ?? -1) < (取自有(阶段顺序, 文本(当前旧.阶段)) ?? 0)) continue;
     if (field === '公开性' && 当前旧.公开性 === '保密' && nv === '公开' && !文本(srcNew.公开时间)) continue;
     if (field === '规模' && 当前旧.规模 === '重大' && nv === '一般') continue;
-    if (field === '传播' && (传播顺序[nv] ?? -1) < (传播顺序[文本(当前旧.传播)] ?? -1)) continue;
+    if (field === '传播' && (取自有(传播顺序, nv) ?? -1) < (取自有(传播顺序, 文本(当前旧.传播)) ?? -1)) continue;
     out[field] = nv;
+  }
+  if (out.阶段 === '已结束') {
+    if (!文本(out.结束时间)) {
+      const endTime = 文本(新条.结束时间) || 文本(新条.时间) || 文本(当前旧.结束时间) || 文本(当前旧.时间);
+      if (endTime) out.结束时间 = endTime;
+    }
+    if (!文本(out.结束原因)) {
+      const endReason = 文本(新条.结束原因) || 文本(当前旧.结束原因);
+      if (endReason) out.结束原因 = endReason;
+    }
   }
   return out as WorldEvent;
 }
@@ -475,10 +514,16 @@ export function 应用后置决策(
   结果: 后置决策 | null,
   处置: '仅告警' | '回退命中',
 ): { 数据: WorldData; 备注: string[]; 修改: boolean } {
+  if (
+    !结果
+    || typeof 结果 !== 'object'
+    || (!(Array.isArray(结果.合并) && 结果.合并.length) && !(Array.isArray(结果.命中) && 结果.命中.length))
+  ) {
+    return { 数据: 新数据, 备注: [], 修改: false };
+  }
   const 数据 = klona(新数据);
   const 备注: string[] = [];
   let 修改 = false;
-  if (!结果 || typeof 结果 !== 'object') return { 数据, 备注, 修改 };
 
   const 事件们: WorldEvent[] = Array.isArray(数据.事件) ? 数据.事件 : [];
   const 已结束们: WorldEvent[] = Array.isArray(数据.已结束) ? 数据.已结束 : [];
@@ -487,28 +532,90 @@ export function 应用后置决策(
 
   const 旧活跃 = Array.isArray(旧数据?.事件) ? 旧数据.事件 : [];
   const 旧已结束 = Array.isArray(旧数据?.已结束) ? 旧数据.已结束 : [];
+  // 引用完整性：新事件 id → 合并到的旧事件 id；被回退命中拦截且无旧版的新事件 id 直接丢弃
+  const 合并映射 = new Map<string, string>();
+  const 删除id = new Set<string>();
 
+  // 先处理质检命中（仅告警先记备注；回退命中先还原/拦截，避免被合并吞掉或误将命中新条并入旧事件）
+  const 已处理命中 = new Set<string>();
+  for (const h of Array.isArray(结果.命中) ? 结果.命中 : []) {
+    if (!h || typeof h !== 'object') continue;
+    const hid = 文本(h.事件id);
+    const h标题 = 文本(h.事件标题);
+    const 命中键 = hid || h标题;
+    if (!命中键 || 已处理命中.has(命中键)) continue;
+    const 匹配 = (e: WorldEvent) => (hid && e.id === hid) || (h标题 && e.标题 === h标题);
+    const 当前 = 事件们.find(匹配) ?? 已结束们.find(匹配);
+    if (!当前) continue;
+    const curKey = 事件键(当前);
+    if (curKey && 已处理命中.has(curKey)) continue;
+    已处理命中.add(命中键);
+    if (curKey) 已处理命中.add(curKey);
+
+    const 标题 = 当前.标题 || h标题 || hid;
+    const 概率串 = typeof h.概率 === 'number' && Number.isFinite(h.概率) ? 百分(h.概率) : '—';
+    const 置信串 = 合法置信度(h.置信度) ? 百分(h.置信度) : '—';
+    备注.push(`语义质检疑似命中「${标题}」（概率${概率串}，置信度${置信串}）`);
+
+    if (处置 === '回退命中') {
+      const 旧版 = [...旧活跃, ...旧已结束].find(e => (curKey && 事件键(e) === curKey) || 匹配(e));
+      const 移除当前 = (e: WorldEvent) => e === 当前 || (curKey !== '' && 事件键(e) === curKey);
+      const 删后事件 = 事件们.filter(e => !移除当前(e));
+      const 删后已结束 = 已结束们.filter(e => !移除当前(e));
+      if (旧版) {
+        const 还原 = klona(旧版);
+        const 旧键 = 事件键(还原);
+        if (还原.阶段 === '已结束') {
+          if (!删后已结束.some(e => 事件键(e) === 旧键)) 删后已结束.push(还原);
+        } else {
+          if (!删后事件.some(e => 事件键(e) === 旧键)) 删后事件.push(还原);
+        }
+        备注.push(`语义质检回退事件「${标题}」`);
+      } else {
+        if (curKey) 删除id.add(curKey);
+        备注.push(`语义质检拦截新事件「${标题}」`);
+      }
+      事件们.splice(0, 事件们.length, ...删后事件);
+      已结束们.splice(0, 已结束们.length, ...删后已结束);
+      修改 = true;
+    }
+  }
+
+  const 已处理合并 = new Set<string>();
   for (const m of Array.isArray(结果.合并) ? 结果.合并 : []) {
     if (!m || typeof m !== 'object') continue;
     const 新id = 文本(m.新事件id);
     const 新标题 = 文本(m.新事件标题);
     const 目标键 = 文本(m.目标键);
     if (!目标键 || (!新id && !新标题)) continue;
+    const 合并键 = `${新id || 新标题}\0${String(m.目标类型 ?? '')}\0${目标键}`;
+    if (已处理合并.has(合并键)) continue;
+    已处理合并.add(合并键);
 
     if (m.目标类型 === '事件') {
-      const 旧源 = 旧活跃.find(e => 事件键(e) === 目标键) ?? 旧活跃.find(e => 文本(e.标题) === 目标键);
-      if (!旧源) continue;
-      const 旧键 = 事件键(旧源);
-      const 当前旧 = 事件们.find(e => 事件键(e) === 旧键);
-      if (!当前旧) continue;
       const 找新 = (list: WorldEvent[]) =>
-        list.find(e => e !== 当前旧 && ((新id && e.id === 新id) || (!新id && 新标题 && e.标题 === 新标题)));
+        list.find(e => (新id && e.id === 新id) || (!新id && 新标题 && e.标题 === 新标题));
       const 新条 = 找新(事件们) ?? 找新(已结束们);
       if (!新条) continue;
 
+      const 旧源 = [...旧活跃, ...旧已结束].find(e => 事件键(e) === 目标键)
+        ?? [...旧活跃, ...旧已结束].find(e => 文本(e.标题) === 目标键);
+      const 旧键 = 旧源 ? 事件键(旧源) : 目标键;
+      const 找旧 = (list: WorldEvent[]) =>
+        list.find(e => e !== 新条 && (事件键(e) === 旧键 || 文本(e.标题) === 目标键));
+      const 当前旧 = 找旧(事件们) ?? 找旧(已结束们);
+      if (!当前旧) {
+        备注.push(`语义去重跳过：找不到旧事件「${旧源?.标题 || 目标键}」`);
+        continue;
+      }
+
       const 合体 = 合并新旧事件(当前旧, 新条);
       const 新键 = 事件键(新条);
-      const 移除旧新 = (e: WorldEvent) => e === 当前旧 || e === 新条 || 事件键(e) === 旧键 || (新键 !== '' && 事件键(e) === 新键);
+      const 实旧键 = 事件键(当前旧);
+      const 合并到 = 文本(旧源?.id) || 文本(旧源?.标题) || 实旧键;
+      if (新键 && 合并到) 合并映射.set(新键, 合并到);
+      const 移除旧新 = (e: WorldEvent) =>
+        e === 当前旧 || e === 新条 || (实旧键 !== '' && 事件键(e) === 实旧键) || (新键 !== '' && 事件键(e) === 新键);
       const 删后事件 = 事件们.filter(e => !移除旧新(e));
       const 删后已结束 = 已结束们.filter(e => !移除旧新(e));
       if (合体.阶段 === '已结束') {
@@ -520,6 +627,9 @@ export function 应用后置决策(
       已结束们.splice(0, 已结束们.length, ...删后已结束);
       修改 = true;
       备注.push(`语义去重：新事件「${新条.标题}」并入旧事件「${当前旧.标题}」`);
+      if (合体.阶段 === '已结束' && !文本(合体.结束原因)) {
+        备注.push(`语义去重合并后的已结束事件「${合体.标题}」仍缺少结束原因`);
+      }
     } else if (m.目标类型 === '暗线') {
       const 新条 = 事件们.find(e => (新id && e.id === 新id) || (新标题 && e.标题 === 新标题));
       if (!新条) continue;
@@ -547,41 +657,43 @@ export function 应用后置决策(
     }
   }
 
-  for (const h of Array.isArray(结果.命中) ? 结果.命中 : []) {
-    if (!h || typeof h !== 'object') continue;
-    const hid = 文本(h.事件id);
-    const h标题 = 文本(h.事件标题);
-    if (!hid && !h标题) continue;
-    const 匹配 = (e: WorldEvent) => (hid && e.id === hid) || (h标题 && e.标题 === h标题);
-    const 当前 = 事件们.find(匹配) ?? 已结束们.find(匹配);
-    if (!当前) continue;
-
-    const 标题 = 当前.标题 || h标题 || hid;
-    const 概率串 = typeof h.概率 === 'number' && Number.isFinite(h.概率) ? 百分(h.概率) : '—';
-    const 置信串 = typeof h.置信度 === 'number' && Number.isFinite(h.置信度) ? 百分(h.置信度) : '—';
-    备注.push(`语义质检疑似命中「${标题}」（概率${概率串}，置信度${置信串}）`);
-
-    if (处置 === '回退命中') {
-      const curKey = 事件键(当前);
-      const 旧版 = [...旧活跃, ...旧已结束].find(e => (curKey && 事件键(e) === curKey) || 匹配(e));
-      const 移除当前 = (e: WorldEvent) => e === 当前 || (curKey !== '' && 事件键(e) === curKey);
-      const 删后事件 = 事件们.filter(e => !移除当前(e));
-      const 删后已结束 = 已结束们.filter(e => !移除当前(e));
-      if (旧版) {
-        const 还原 = klona(旧版);
-        const 旧键 = 事件键(还原);
-        if (还原.阶段 === '已结束') {
-          if (!删后已结束.some(e => 事件键(e) === 旧键)) 删后已结束.push(还原);
-        } else {
-          if (!删后事件.some(e => 事件键(e) === 旧键)) 删后事件.push(还原);
-        }
-        备注.push(`语义质检回退事件「${标题}」`);
-      } else {
-        备注.push(`语义质检拦截新事件「${标题}」`);
+  // 合并/回退后重写引用：前因/后果（事件与已结束事件）、关联事件（暗线含已失效暗线）；
+  // 不碰 源暗线（标题不是 id）、关联形势（名称）与自由文本
+  if (合并映射.size > 0 || 删除id.size > 0) {
+    const 重写引用 = (原: string): string | null => {
+      const tokens = 原.split(/[、,，;；\s]+/).filter(Boolean);
+      if (tokens.length === 0) return null;
+      let 有变 = false;
+      const 见过 = new Set<string>();
+      const 结果: string[] = [];
+      for (const t of tokens) {
+        let n = t;
+        if (合并映射.has(t)) n = 合并映射.get(t)!;
+        else if (删除id.has(t)) { 有变 = true; continue; }
+        if (n !== t) 有变 = true;
+        if (见过.has(n)) { 有变 = true; continue; }
+        见过.add(n);
+        结果.push(n);
       }
-      事件们.splice(0, 事件们.length, ...删后事件);
-      已结束们.splice(0, 已结束们.length, ...删后已结束);
+      return 有变 ? 结果.join('、') : null;
+    };
+    let 引用清理数 = 0;
+    const 清引用字段 = (obj: any, 键: '前因' | '后果' | '关联事件'): void => {
+      if (!obj || typeof obj !== 'object') return;
+      const 原 = obj[键];
+      if (typeof 原 !== 'string' || !原) return;
+      const 新 = 重写引用(原);
+      if (新 === null) return;
+      obj[键] = 新;
+      引用清理数++;
+    };
+    for (const e of 事件们) { 清引用字段(e, '前因'); 清引用字段(e, '后果'); }
+    for (const e of 已结束们) { 清引用字段(e, '前因'); 清引用字段(e, '后果'); }
+    for (const s of 暗线们) 清引用字段(s, '关联事件');
+    for (const s of 已失效暗线们) 清引用字段(s, '关联事件');
+    if (引用清理数 > 0) {
       修改 = true;
+      备注.push(`引用清理：重写/清理了 ${引用清理数} 处事件引用`);
     }
   }
 

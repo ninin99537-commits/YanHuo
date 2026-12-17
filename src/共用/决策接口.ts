@@ -14,6 +14,8 @@ export interface 决策调用选项 {
     questions: Record<string, any>;
     signal?: AbortSignal;
     timeoutMs?: number;
+    /** 单次调用的总时间预算（毫秒）；缺省/非法时用 默认决策总预算毫秒 */
+    总超时毫秒?: number;
     fetchFn?: typeof fetch;
     nowFn?: () => number;
 }
@@ -57,6 +59,22 @@ export function 是否Google决策域(url: string): boolean {
     return /generativelanguage\.googleapis\.com/i.test(String(url ?? ''));
 }
 
+const 最大决策密钥数 = 32;
+/** 单次决策调用的总时间预算：N 个 Key × 单 Key 超时不该让一轮卡到几分钟 */
+const 默认决策总预算毫秒 = 60_000;
+
+/** 一次调用最多用多少个 Key：按轮询起点顺序挑前 `上限` 个可用 Key（不改 解析决策密钥池，UI 仍显示真实 Key 数） */
+function 截取候选(candidates: Array<{ key: string; index: number }>, 上限 = 最大决策密钥数) {
+    if (candidates.length <= 上限) return candidates;
+    console.warn(`[决策接口] 可用密钥 ${candidates.length} 个，超过单轮上限 ${上限}，本次只使用前 ${上限} 个`);
+    return candidates.slice(0, 上限);
+}
+
+/** 总预算：合法的 opts.总超时毫秒，否则默认 60s；非法值（NaN/负/非数）一律回默认 */
+function 取总预算毫秒(v: unknown): number {
+    return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 默认决策总预算毫秒;
+}
+
 export function 解析决策密钥池(raw: unknown): string[] {
     const text = String(raw ?? '');
     if (!text.trim()) return [];
@@ -70,6 +88,7 @@ export function 解析决策密钥池(raw: unknown): string[] {
             if (!key || key.startsWith('#') || seen.has(key)) continue;
             seen.add(key);
             result.push(key);
+            if (result.length >= 最大决策密钥数) return result;
         }
     }
     return result;
@@ -135,33 +154,66 @@ function 钳制超时毫秒(settings: any, overrideMs?: number): number {
     return clampedSec * 1000;
 }
 
-function 发起带超时请求(
+function 发起带超时请求<T>(
     fetchFn: typeof fetch,
     url: string,
     init: RequestInit,
     timeoutMs: number,
-    outerSignal?: AbortSignal,
-): Promise<Response> {
+    outerSignal: AbortSignal | undefined,
+    consume: (res: Response, signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+    const makeAbortError = () => {
+        const reason = outerSignal?.reason;
+        return reason instanceof Error ? reason : new Error(typeof reason === 'string' && reason ? reason : 'aborted');
+    };
+    if (outerSignal?.aborted) {
+        return Promise.reject(makeAbortError());
+    }
+
     const controller = new AbortController();
     let timedOut = false;
-    const onOuterAbort = () => controller.abort(outerSignal?.reason ?? new Error('aborted'));
-    if (outerSignal) {
-        if (outerSignal.aborted) {
-            onOuterAbort();
-        } else {
-            outerSignal.addEventListener('abort', onOuterAbort, { once: true });
+    let settled = false;
+    let rejectRace: ((err: unknown) => void) | null = null;
+    const makeTimeoutError = () => new Error(`请求超时(${Math.round(timeoutMs / 1000)}s)`);
+
+    const racePromise = new Promise<never>((_resolve, reject) => {
+        rejectRace = reject;
+    });
+
+    const onOuterAbort = () => {
+        if (!settled && rejectRace) {
+            settled = true;
+            rejectRace(makeAbortError());
         }
-    }
+        controller.abort(outerSignal?.reason ?? new Error('aborted'));
+    };
+    outerSignal?.addEventListener('abort', onOuterAbort, { once: true });
+
     const timer = setTimeout(() => {
         timedOut = true;
+        if (!settled && rejectRace) {
+            settled = true;
+            rejectRace(makeTimeoutError());
+        }
         controller.abort(new Error(`timeout(${timeoutMs}ms)`));
     }, timeoutMs);
-    return fetchFn(url, { ...init, signal: controller.signal })
+
+    const workPromise = (async () => {
+        const res = await fetchFn(url, { ...init, signal: controller.signal });
+        const out = await consume(res, controller.signal);
+        if (timedOut) throw makeTimeoutError();
+        if (outerSignal?.aborted) throw makeAbortError();
+        return out;
+    })();
+    workPromise.catch(() => undefined);
+
+    return Promise.race([workPromise, racePromise])
         .catch(err => {
-            if (timedOut) throw new Error(`请求超时(${Math.round(timeoutMs / 1000)}s)`);
+            if (timedOut) throw makeTimeoutError();
             throw err;
         })
         .finally(() => {
+            settled = true;
             clearTimeout(timer);
             outerSignal?.removeEventListener('abort', onOuterAbort);
         });
@@ -217,26 +269,56 @@ export async function 调用决策接口(opts: 决策调用选项): Promise<决�
     }
 
     const totalStart = Date.now();
-    for (let i = 0; i < candidates.length; i++) {
+    const 总预算 = 取总预算毫秒(opts.总超时毫秒);
+    const deadline = totalStart + 总预算;
+    for (const { key, index } of 截取候选(candidates)) {
         if (opts.signal?.aborted) return null;
-        const { key, index } = candidates[i];
+        // 进入每个 Key 前检查剩余预算：超支就不再试下一个（总耗时不会超过 N×timeout）
+        const 剩余预算 = deadline - Date.now();
+        if (剩余预算 <= 0) {
+            console.warn(`[决策接口] 本次总时间预算 ${Math.round(总预算 / 1000)}s 已用尽，停止尝试剩余密钥`);
+            break;
+        }
         const mask = index >= 0 ? 掩码密钥(key, index) : '(无密钥)';
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
         if (key) headers['x-goog-api-key'] = key;
 
         try {
-            const res = await 发起带超时请求(fetchFn, endpoint, { method: 'POST', headers, body }, timeoutMs, opts.signal);
-            if (res.ok) {
-                let json: any;
-                try {
-                    json = await res.json();
-                } catch (parseErr) {
-                    console.warn(`[决策接口] ${mask} 响应 JSON 解析失败，本轮降级跳过:`, parseErr);
-                    return null;
+            const outcome = await 发起带超时请求(
+                fetchFn,
+                endpoint,
+                { method: 'POST', headers, body },
+                Math.min(timeoutMs, 剩余预算),
+                opts.signal,
+                async (res, signal) => {
+                    if (res.ok) {
+                        try {
+                            const json: any = await res.json();
+                            return { ok: true as const, parseFailed: false as const, json };
+                        } catch (parseErr) {
+                            if (signal.aborted) throw parseErr;
+                            return { ok: true as const, parseFailed: true as const, parseErr };
+                        }
+                    }
+                    let errText = '';
+                    try {
+                        errText = await res.text();
+                    } catch (readErr) {
+                        if (signal.aborted) throw readErr;
+                        errText = '';
+                    }
+                    return { ok: false as const, res, errText };
+                },
+            );
+            if (outcome.ok) {
+                if (outcome.parseFailed) {
+                    console.warn(`[决策接口] ${mask} 响应 JSON 解析失败，本轮降级跳过:`, outcome.parseErr);
+                    continue;
                 }
+                const json = outcome.json;
                 if (!json || typeof json !== 'object' || !json.answers || typeof json.answers !== 'object') {
                     console.warn(`[决策接口] ${mask} 响应缺少 answers 字段，本轮降级跳过`);
-                    return null;
+                    continue;
                 }
                 if (key) keyCooldowns.delete(key);
                 if (keys.length > 0 && index >= 0) roundRobinIndex = (index + 1) % keys.length;
@@ -251,7 +333,7 @@ export async function 调用决策接口(opts: 决策调用选项): Promise<决�
                 };
             }
 
-            const errText = await res.text().catch(() => '');
+            const { res, errText } = outcome;
             const safeErr = 脱敏错误文本(errText, keys);
             const isRateLimit = res.status === 429 || /RESOURCE_EXHAUSTED|quota|rate.?limit/i.test(errText);
             if (isRateLimit) {
@@ -292,13 +374,13 @@ export async function 调用决策接口(opts: 决策调用选项): Promise<决�
 
 export async function 测试决策接口(
     settings: any,
-    opts?: { fetchFn?: typeof fetch; signal?: AbortSignal },
+    opts?: { fetchFn?: typeof fetch; signal?: AbortSignal; timeoutMs?: number },
 ): Promise<决策测试结果> {
     const endpoint = 规范化决策地址(String(settings?.决策?.地址 ?? ''));
     const model = String(settings?.决策?.模型 ?? '').trim();
     const keys = 解析决策密钥池(settings?.决策?.密钥);
     const fetchFn = opts?.fetchFn ?? globalThis.fetch;
-    const timeoutMs = 钳制超时毫秒(settings);
+    const timeoutMs = 钳制超时毫秒(settings, opts?.timeoutMs);
 
     if (!endpoint || !model) {
         return {
@@ -328,9 +410,16 @@ export async function 测试决策接口(
         };
     }
 
-    const targets = keys.length > 0
+    const 全部targets = keys.length > 0
         ? keys.map((key, idx) => ({ key, 序号: idx + 1, 掩码: 掩码密钥(key, idx) }))
         : [{ key: '', 序号: 1, 掩码: '(无密钥反代)' }];
+    // 测试是用户主动操作：逐 Key 测，不套 60s 总预算（否则多 Key 时会被截断成"只测了几个"）；
+    // 但仍受单轮上限约束，超出部分在明细里明确告知
+    const 超出 = 全部targets.length - 最大决策密钥数;
+    if (超出 > 0) console.warn(`[决策接口] 密钥 ${全部targets.length} 个，超过单轮上限 ${最大决策密钥数}，本次只测试前 ${最大决策密钥数} 个`);
+    const targets = 超出 > 0
+        ? [...全部targets.slice(0, 最大决策密钥数), { key: '', 序号: 0, 掩码: '(超出上限)', 跳过: true, 错误: `另有 ${超出} 个密钥超过单轮上限 ${最大决策密钥数}，本次未测试` }]
+        : 全部targets;
 
     const body = JSON.stringify({
         model,
@@ -349,25 +438,48 @@ export async function 测试决策接口(
 
     const 明细: 决策测试明细[] = [];
     for (const target of targets) {
+        if (opts?.signal?.aborted) break;
+        if ((target as { 跳过?: boolean }).跳过) {
+            明细.push({ 序号: target.序号, 掩码: target.掩码, ok: false, 耗时ms: 0, 错误: (target as { 错误?: string }).错误 });
+            continue;
+        }
         const start = Date.now();
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
         if (target.key) headers['x-goog-api-key'] = target.key;
         try {
-            const res = await 发起带超时请求(fetchFn, endpoint, { method: 'POST', headers, body }, timeoutMs, opts?.signal);
+            const outcome = await 发起带超时请求(
+                fetchFn,
+                endpoint,
+                { method: 'POST', headers, body },
+                timeoutMs,
+                opts?.signal,
+                async (res, signal) => {
+                    if (!res.ok) {
+                        let errText = '';
+                        try {
+                            errText = await res.text();
+                        } catch (readErr) {
+                            if (signal.aborted) throw readErr;
+                            errText = '';
+                        }
+                        return { ok: false as const, status: res.status, errText };
+                    }
+                    const json: any = await res.json();
+                    return { ok: true as const, json };
+                },
+            );
             const elapsed = Math.max(0, Date.now() - start);
-            if (!res.ok) {
-                const errText = await res.text().catch(() => '');
+            if (!outcome.ok) {
                 明细.push({
                     序号: target.序号,
                     掩码: target.掩码,
                     ok: false,
                     耗时ms: elapsed,
-                    错误: `HTTP ${res.status}${errText ? ` ${脱敏错误文本(errText, keys)}` : ''}`,
+                    错误: `HTTP ${outcome.status}${outcome.errText ? ` ${脱敏错误文本(outcome.errText, keys)}` : ''}`,
                 });
                 continue;
             }
-            const json: any = await res.json();
-            const ans = json?.answers?.q_ping;
+            const ans = outcome.json?.answers?.q_ping;
             if (!ans || typeof ans !== 'object') {
                 明细.push({ 序号: target.序号, 掩码: target.掩码, ok: false, 耗时ms: elapsed, 错误: '响应缺少 answers.q_ping' });
                 continue;
@@ -389,6 +501,7 @@ export async function 测试决策接口(
                 耗时ms: Math.max(0, Date.now() - start),
                 错误: 脱敏错误文本(error instanceof Error ? error.message : String(error), keys),
             });
+            if (opts?.signal?.aborted) break;
         }
     }
 

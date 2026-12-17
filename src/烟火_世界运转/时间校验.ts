@@ -202,6 +202,11 @@ function 找日期们(text: string, 基准年?: number): 识别日期项[] {
 }
 
 const 中文数: Record<string, number> = { ...中文数位, 十: 10 };
+// 任意中文数（二十/三十/四十/廿/卅…）与数量单位的通用写法；数字版由各分支里的 \d 统一处理
+const 中文数字符 = '零〇一二两三四五六七八九十百廿卅';
+const 中文数词 = `[${中文数字符}]{1,4}`;
+// 前缀排除：数字/中文数字/年月日都不许紧贴在前面（否则"五十五天后"会被拆成两个五、"十月十四日后"会被当跳跃）
+const 非数前缀 = `[^${中文数字符}\\d年月日]`;
 function 找跳跃们(text: string): Array<{ index: number; 跳跃: 时间跳跃 }> {
   const hits: Array<{ index: number; len: number; 跳跃: 时间跳跃 }> = [];
   for (const m of text.matchAll(/(?:^|[^\d年月日\-/.])(\d+)\s*[天日]后/g)) {
@@ -215,6 +220,26 @@ function 找跳跃们(text: string): Array<{ index: number; 跳跃: 时间跳跃
   for (const [re, label, min, max] of 相对跳跃) {
     for (const m of text.matchAll(new RegExp(re.source, 'g'))) hits.push({ index: m.index ?? 0, len: m[0].length, 跳跃: { text: label, min, max } });
   }
+  // 通用补词：任意中文数 + 天/日后，任意中文数/数字 + (个)?月/周/年后。
+  // 与上面已有命中重叠的一律丢弃 —— 表里的词（"一两周后"7~14、"两年后"730~731…）口径逐字不变，只补表里没有的写法
+  const 通用: typeof hits = [];
+  for (const m of text.matchAll(new RegExp(`(?:^|${非数前缀})((${中文数词})\\s*[天日]后)`, 'g'))) {
+    const n = 解析中文小整数(m[2]), off = m[0].indexOf(m[1]);
+    if (n != null && n >= 1 && n <= 3650) 通用.push({ index: (m.index ?? 0) + off, len: m[1].length, 跳跃: { text: `${m[2]}天后`, min: n, max: n } });
+  }
+  const 数量跳跃: readonly [RegExp, (n: number) => [number, number] | null, string][] = [
+    [new RegExp(`(?:^|${非数前缀})((${中文数词}|\\d{1,3})\\s*个?月后)`, 'g'), n => (n >= 1 && n <= 120 ? [28 * n, 31 * n] : null), '个月后'],
+    [new RegExp(`(?:^|${非数前缀})((${中文数词}|\\d{1,3})\\s*个?周后)`, 'g'), n => (n >= 1 && n <= 520 ? [7 * n, 7 * n] : null), '周后'],
+    [new RegExp(`(?:^|${非数前缀})((${中文数词}|\\d{1,3})\\s*个?年后)`, 'g'), n => (n >= 1 && n <= 100 ? [365 * n, 366 * n] : null), '年后'],
+  ];
+  for (const [re, 区间, 尾] of 数量跳跃) {
+    for (const m of text.matchAll(re)) {
+      const n = /^\d+$/.test(m[2]) ? +m[2] : 解析中文小整数(m[2]), r = n == null ? null : 区间(n), off = m[0].indexOf(m[1]);
+      if (r) 通用.push({ index: (m.index ?? 0) + off, len: m[1].length, 跳跃: { text: `${m[2]}${尾}`, min: r[0], max: r[1] } });
+    }
+  }
+  const 重叠 = (a: { index: number; len: number }, b: { index: number; len: number }) => a.index < b.index + b.len && b.index < a.index + a.len;
+  for (const g of 通用) if (!hits.some(h => 重叠(g, h))) hits.push(g);
   hits.sort((a, b) => a.index - b.index || b.len - a.len);
   const kept: typeof hits = [];
   for (const h of hits) { const p = kept[kept.length - 1]; if (!p || h.index >= p.index + p.len) kept.push(h); }
@@ -283,10 +308,12 @@ export function 建立世界时间约束(reply: string | readonly string[], oldW
   const jump = 合并跳跃(jumps);
   const 场景说明 = absSrc === '场景标记' ? '（当前时间取自正文的场景时间标记；同一层出现多个场景时间时取最后一个时间终点）' : '';
   if (absDate && minDate && maxDate) {
+    // 有范围 = 边界是区间，或精确跳跃把边界推离了正文日期（否则提示会说"必须与该日期一致"，与实际边界矛盾）
+    const 有范围 = minDate.天 !== maxDate.天 || minDate.天 !== absDate.天;
     return {
       类型: '正文绝对时间', 正文日期: absDate, 最早日期: minDate, 最晚日期: maxDate, 跳跃: jump?.text ?? null,
-      提示: minDate.天 !== maxDate.天
-        ? `正文明确日期为 ${格式化ISO(absDate)}，之后正文又推进到 ${格式化ISO(minDate)} 至 ${格式化ISO(maxDate)}；世界时间日期必须落在该范围内。${场景说明}${排除说明}`
+      提示: 有范围
+        ? `正文明确日期为 ${格式化ISO(absDate)}，之后正文又推进到 ${格式化ISO(minDate)}${minDate.天 !== maxDate.天 ? ` 至 ${格式化ISO(maxDate)}` : ''}；世界时间日期必须落在该范围内。${场景说明}${排除说明}`
         : `正文明确日期为 ${格式化ISO(absDate)}，世界时间日期必须与该日期一致；正文若跨越数小时、数天或数月，只要正文明确写出新的日期就允许。${场景说明}${排除说明}`,
     };
   }
@@ -337,6 +364,14 @@ export function 保底世界时间(worldTime: string, oldWorldTime: string, cons
     }
   }
   const oldDate = 解析日期(raw) ? null : 解析日期(oldStr);
+  // 新时间可解析且正文给了明确边界（不拦跨日的那一档不算）：越界就钳到最近边界，保留原时刻/时段写法
+  const rawDate = 解析日期(raw);
+  if (rawDate && constraint && !constraint.不拦跨日 && constraint.最早日期 && constraint.最晚日期
+    && (rawDate.天 < constraint.最早日期.天 || rawDate.天 > constraint.最晚日期.天)) {
+    const bound = rawDate.天 < constraint.最早日期.天 ? constraint.最早日期 : constraint.最晚日期;
+    const 钳制后 = 替换日期文本(raw, new Date(bound.天)) ?? raw;
+    return { 时间: 钳制后, 备注: `「世界.时间」${raw} 超出正文参考范围，已钳制到 ${钳制后}（代码兜底）` };
+  }
   if (!oldDate) return { 时间: raw, 备注: diag };
   if (纯时段词.test(raw)) {
     const filled = /年/.test(oldStr) ? `${oldDate.年}年${oldDate.月}月${oldDate.日}日 ${raw}` : `${格式化ISO(oldDate)} ${raw}`;
@@ -380,4 +415,3 @@ export function 描述世界日差(旧世界时间: string, 新世界时间: str
   const diff = Math.round((nd.天 - od.天) / 一日毫秒);
   return diff > 0 ? `跨了 ${diff} 世界日` : diff === 0 ? '未跨日（沿用上轮日期）' : `世界时间回退到更早日期（较上轮早 ${Math.abs(diff)} 日）`;
 }
-

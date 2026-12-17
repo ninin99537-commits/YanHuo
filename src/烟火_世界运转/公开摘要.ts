@@ -27,7 +27,8 @@ export function 选工作事件(data: WorldData, settings: Settings, evidence: s
   const policy = 取运转策略(settings.运转), len = Math.max(1, data.事件.length), start = (data.统计.推进次数 ?? 0) % len;
   return data.事件.map((event, i) => {
     const pos = (i - start + data.事件.length) % len, due = 已达时刻(data.世界.时间, event.下次判定时间);
-    const mentioned = [event.标题, event.组织, event.地点].filter(Boolean).some(k => evidence.includes(k));
+    // 正文提及：单字/短名（<2 字）不参与 includes，避免「城」「府」这类短后缀永久高优（与 传播.属于本地 对齐）
+    const mentioned = [event.标题, event.组织, event.地点].some(k => { const t = String(k ?? '').trim(); return t.length >= 2 && evidence.includes(t); });
     const waiting = !!event.等待条件 && !mentioned && !due;
     // 等待条件事件不再被 -10 压底：与进行中同档（10），靠轮换 pos 保证它们也能被复审
     const priority = 强制.has(事件键(event)) ? 40 : mentioned ? 30 : due ? 20 : waiting || event.阶段 === '进行中' ? 10 : 0;

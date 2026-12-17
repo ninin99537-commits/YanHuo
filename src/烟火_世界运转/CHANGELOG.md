@@ -2,13 +2,6 @@
 
 > 本文件按时间记录**当时**的事实；其中的文件名、命令、路径可能与当前树不一致（改名或已删除）。当前用法以 `README.md` 为准。
 
-## 2026-12-17 — 改为 SillyTavern 原生扩展
-
-- `host.ts` 去掉酒馆助手 API 依赖，改为 `SillyTavern.getContext()` + 酒馆后端接口：变量仍写 `extension_settings.variables.global` / `chat_metadata.variables` / `message.variables`，旧设置与聊天数据无需迁移；角色变量读取 `character.data.extensions.tavern_helper.variables`。
-- 世界书改用原生 `loadWorldInfo` / `saveWorldInfo`，条目在原生格式与烟火使用的高层格式之间转换；全局启用世界书从设置面板的 `#world_info` 读取；聊天世界书绑定改读写 `chat_metadata.world_info`。
-- 模型列表 / 「酒馆转发」生成改走 `/api/backends/chat-completions/status` 与 `/generate`；直连模式保持原样。EJS 提示词模板与 AutoCardUpdater 改为读取原生页面的全局接口。
-- 新增 `manifest.json`、扩展构建入口（打包全部前端依赖、随产物输出 manifest）与 `pnpm install:yanhuo` 安装脚本；共用提示条新增「允许顶层」开关，原生扩展在酒馆主页面里也能显示提示条。
-
 ## 2026-12-17 — 多维度审查修复（三）
 
 - **模板导入后的推进起点**（`世界数据变更.ts`、`保存世界状态.ts`、`update.ts`）：导入初始世界模板视为重新建档，`处理到楼层` 置 -1、snapshot 不把当前聊天标成已处理；下一轮按正常锚点推进——手动推进取最新可见 AI 楼层，自动推进在「慢一步」开启时取倒数第二条可见 AI 楼层；首次推进不受更新频率门控跳过（仍受自动更新开关与最短字数限制）。

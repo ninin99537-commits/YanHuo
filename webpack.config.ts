@@ -220,26 +220,6 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
     .readFileSync(path.join(import.meta.dirname, entry.script), 'utf-8')
     .includes('@obfuscate');
   const script_filepath = path.parse(entry.script);
-  // 项目目录里有 manifest.json 的入口就是 SillyTavern 原生扩展：在酒馆页面里以
-  // <script type="module"> 运行，不再有酒馆助手提供的 Vue / zod / lodash 等全局，
-  // 所以这一入口要把所有依赖打进包。
-  const 是原生扩展 = fs.existsSync(path.join(path.dirname(entry.script), 'manifest.json'));
-  // 原生扩展目录需要 manifest.json 与 index.js 并列；把它作为构建产物一起 emit，dist 拷过去即可用。
-  const 扩展清单插件 = 是原生扩展 ? [{
-    apply(compiler: webpack.Compiler) {
-      compiler.hooks.thisCompilation.tap('BifangExtensionManifest', (compilation: any) => {
-        compilation.hooks.processAssets.tap(
-          { name: 'BifangExtensionManifest', stage: webpack.Compilation.PROCESS_ASSETS_STAGE_ADDITIONAL },
-          () => {
-            const manifest_path = path.join(path.dirname(entry.script), 'manifest.json');
-            if (!fs.existsSync(manifest_path)) return;
-            const RawSource = (webpack as any).sources.RawSource;
-            compilation.emitAsset('manifest.json', new RawSource(fs.readFileSync(manifest_path)));
-          },
-        );
-      });
-    },
-  }] : [];
 
   return (_env, argv) => ({
     experiments: {
@@ -494,7 +474,6 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
       .concat(
         { apply: watch_tavern_helper },
         ...(selected_entry ? [] : [{ apply: schema_dump }, { apply: tavern_sync }]),
-        ...(扩展清单插件 as any[]),
         new VueLoaderPlugin(),
         unpluginAutoImport({
           dts: true,
@@ -578,11 +557,6 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
     },
     externals: ({ context, request }, callback) => {
       if (!context || !request) {
-        return callback();
-      }
-
-      // 原生扩展自带全部前端依赖（Vue / zod / lodash …），不依赖酒馆助手注入的全局。
-      if (是原生扩展) {
         return callback();
       }
 

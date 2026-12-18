@@ -136,6 +136,7 @@ export interface 提示条出口 {
    * 压住 ≠ 丢掉: 攒着(有上限), 关面板时补发, 免得"失败提示"被面板吃掉。
    */
   setToastSuppressed: (suppressed: boolean) => void;
+  destroy?: () => void;
 }
 
 /** 停留时长: 错误最长(给人读完), 警告次之 */
@@ -246,25 +247,27 @@ export function 建提示条(配置: 提示条配置): 提示条出口 {
     return stack;
   }
 
-  /** B33: 父窗口 resize 只绑一次, 且**绑在记住的那个窗口上**。
-   *  原来靠 `stack.dataset.resizeBound` 去重 —— 但 stack 元素会被卸载方整块删掉
-   *  (悬浮球界面.ts 的 pagehide 删 `<前缀>-toast-stack`), 标记随之消失, 下次再弹就**又绑一条**,
-   *  于是每重载一次多一个匿名监听(旧的还活着, 指向已删的 stack)。
-   *  现在用闭包变量记住"绑过哪个窗口 + 哪个函数", 同一窗口不重复绑, 换窗口先摘旧的。
-   *  行为不变: 仍然只做 重定位(doc), 仍在父窗口上, 仍然不碰任何提示条语义。 */
   let 已绑窗口: Window | null = null;
+  let 已绑卸载窗口: Window | null = null;
+  const 解绑父窗口resize = () => {
+    if (已绑窗口) { 已绑窗口.removeEventListener('resize', 已绑处理函数); 已绑窗口 = null; }
+    if (已绑卸载窗口) { 已绑卸载窗口.removeEventListener('pagehide', 解绑父窗口resize); 已绑卸载窗口 = null; }
+  };
   const 已绑处理函数 = () => {
-    const 窗口 = 已绑窗口;
-    const 文档 = 窗口?.document;
-    if (文档) 重定位(文档);
+    const 文档 = 已绑窗口?.document;
+    if (!文档 || !文档.getElementById(堆栈ID)) { 解绑父窗口resize(); return; }
+    重定位(文档);
   };
   function 绑父窗口resize(doc: Document) {
     const win = doc.defaultView;
-    if (!win) return;
-    if (已绑窗口 === win) return; // 同一窗口只绑一次
-    if (已绑窗口) 已绑窗口.removeEventListener('resize', 已绑处理函数);
+    if (!win || 已绑窗口 === win) return;
+    解绑父窗口resize();
     已绑窗口 = win;
-    win.addEventListener('resize', 已绑处理函数);
+    已绑窗口.addEventListener('resize', 已绑处理函数);
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      已绑卸载窗口 = window;
+      已绑卸载窗口.addEventListener('pagehide', 解绑父窗口resize);
+    }
   }
 
   /** 读取球心(由悬浮球界面写入锚点元素); 缺省回退到兜底位置 */
@@ -470,5 +473,6 @@ export function 建提示条(配置: 提示条配置): 提示条出口 {
     setToastColors,
     setToastAnchor,
     setToastSuppressed,
+    destroy: () => { 解绑父窗口resize(); 暂存.length = 0; 撤掉屏幕上的条(); },
   };
 }

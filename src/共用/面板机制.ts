@@ -283,8 +283,9 @@ export function 使用面板机制(配置: 面板机制配置) {
   }
   /** 面板的视口位置(未拖动时居中); 若与悬浮球重叠, 自动沿有空间的方向推开 */
   const panelRectView = computed(() => {
+    const 边距 = isNarrow.value ? 4 : 8;
     const raw = panelPos.value ?? { x: (viewportW() - panelW.value) / 2, y: (viewportH() - panelH.value) / 2 };
-    let x = clamp(raw.x, 8, Math.max(8, viewportW() - panelW.value - 8));
+    let x = clamp(raw.x, 边距, Math.max(边距, viewportW() - panelW.value - 边距));
     let y = clamp(raw.y, 8, Math.max(8, viewportH() - panelH.value - 8));
     // 球的外扩矩形(含 6px 呼吸空间)
     const orbL = anchorX.value - CLOSED_SIZE / 2 - 6;
@@ -399,8 +400,9 @@ export function 使用面板机制(配置: 面板机制配置) {
     // 拖动过的面板跟随视口收回可视范围
     if (panelPos.value) {
       computePanelSize();
+      const 边距 = isNarrow.value ? 4 : 8;
       panelPos.value = {
-        x: clamp(panelPos.value.x, 8, Math.max(8, viewportW() - panelW.value - 8)),
+        x: clamp(panelPos.value.x, 边距, Math.max(边距, viewportW() - panelW.value - 边距)),
         y: clamp(panelPos.value.y, 8, Math.max(8, viewportH() - panelH.value - 8)),
       };
     }
@@ -538,11 +540,26 @@ export function 使用面板机制(配置: 面板机制配置) {
     return style;
   });
 
-  let startX = 0;
-  let startY = 0;
-  let startAnchorX = 0;
-  let startAnchorY = 0;
-  let moved = false;
+  let startX = 0, startY = 0, startAnchorX = 0, startAnchorY = 0, moved = false;
+  let 拖球重置定时器: number | null = null;
+  let 清理在途拖动: (() => void) | null = null;
+
+  function 绑拖动监听(onMove: (e: PointerEvent) => void, onEnd: () => void) {
+    清理在途拖动?.();
+    const fw = frameWin.value, pw = parentWin.value;
+    const 解绑 = () => {
+      for (const [t, l] of [['pointermove', onMove], ['pointerup', 收尾], ['pointercancel', 收尾]] as const) {
+        frameWin.value?.removeEventListener(t, l); parentWin.value?.removeEventListener(t, l);
+        fw?.removeEventListener(t, l); pw?.removeEventListener(t, l);
+      }
+      if (清理在途拖动 === 解绑) 清理在途拖动 = null;
+    };
+    const 收尾 = () => { 解绑(); onEnd(); };
+    清理在途拖动 = 解绑;
+    for (const [t, l] of [['pointermove', onMove], ['pointerup', 收尾], ['pointercancel', 收尾]] as const) {
+      frameWin.value?.addEventListener(t, l); parentWin.value?.addEventListener(t, l);
+    }
+  }
 
   function parentClient(e: PointerEvent): { x: number; y: number } {
     const rect = frame.value?.getBoundingClientRect();
@@ -550,72 +567,37 @@ export function 使用面板机制(配置: 面板机制配置) {
     return { x: e.clientX, y: e.clientY };
   }
 
-  // ---- 悬浮球拖动 ----
-
   function onOrbPointerDown(e: PointerEvent) {
-    // 只认主键(鼠标右键/中键不拖); 触摸的 button 恒为 0
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.preventDefault();
     isDragging.value = true;
     moved = false;
-    // 起点与移动必须走**同一个**坐标换算。以前这里是手写的 `rect.left + e.clientX`,
-    // 而 onOrbMove 走 parentClient(): 移动端一旦两边对"事件来自哪个窗口"的判断不一致,
-    // 差出来的就是一整个 iframe 原点 —— 球会整块跳走, 然后偏着跟手指跑。
     const start = parentClient(e);
-    startX = start.x;
-    startY = start.y;
-    startAnchorX = anchorX.value;
-    startAnchorY = anchorY.value;
-    // 触摸: 把后续 pointer 事件锁到球上 —— 手指移出 40×40 的 iframe 也不会丢事件
-    try {
-      (e.currentTarget as HTMLElement | null)?.setPointerCapture?.(e.pointerId);
-    } catch {
-      // 宿主不支持/指针已失效: 双窗监听仍是兜底, 不因为这一句崩掉拖动
-    }
-    frameWin.value?.addEventListener('pointermove', onOrbMove);
-    frameWin.value?.addEventListener('pointerup', onOrbUp);
-    frameWin.value?.addEventListener('pointercancel', onOrbUp);
-    parentWin.value?.addEventListener('pointermove', onOrbMove);
-    parentWin.value?.addEventListener('pointerup', onOrbUp);
-    parentWin.value?.addEventListener('pointercancel', onOrbUp);
+    startX = start.x; startY = start.y; startAnchorX = anchorX.value; startAnchorY = anchorY.value;
+    try { (e.currentTarget as HTMLElement | null)?.setPointerCapture?.(e.pointerId); } catch { /* ignore */ }
+    绑拖动监听(onOrbMove, onOrbUp);
   }
 
   function onOrbMove(e: PointerEvent) {
     const point = parentClient(e);
     if (Math.abs(point.x - startX) + Math.abs(point.y - startY) > 4) moved = true;
-    // 下界与 球位有效() 同口径(CLOSED_SIZE 而不是半个球): 拖到的位置必须能通过读取时的净化
     anchorX.value = clamp(startAnchorX + (point.x - startX), CLOSED_SIZE, viewportW() - CLOSED_SIZE / 2);
     anchorY.value = clamp(startAnchorY + (point.y - startY), CLOSED_SIZE, viewportH() - CLOSED_SIZE / 2);
   }
 
   function onOrbUp() {
     isDragging.value = false;
-    frameWin.value?.removeEventListener('pointermove', onOrbMove);
-    frameWin.value?.removeEventListener('pointerup', onOrbUp);
-    frameWin.value?.removeEventListener('pointercancel', onOrbUp);
-    parentWin.value?.removeEventListener('pointermove', onOrbMove);
-    parentWin.value?.removeEventListener('pointerup', onOrbUp);
-    parentWin.value?.removeEventListener('pointercancel', onOrbUp);
-    // 拖动期间不落盘(见下面 watch 的说明), 松手时补这一次
     persistPrefs();
-    window.setTimeout(() => {
-      moved = false;
-    }, 200);
+    if (拖球重置定时器 !== null) window.clearTimeout(拖球重置定时器);
+    拖球重置定时器 = window.setTimeout(() => { 拖球重置定时器 = null; moved = false; }, 200);
   }
 
   function onOrbClick() {
-    if (moved) {
-      moved = false;
-      return;
-    }
+    if (moved) { moved = false; return; }
     panelOpen.value = !panelOpen.value;
   }
 
-  function closePanel() {
-    panelOpen.value = false;
-  }
-
-  // ---- 面板拖动(按住头部空白处) ----
+  function closePanel() { panelOpen.value = false; }
 
   const headerEl = ref<HTMLElement | null>(null);
 
@@ -625,49 +607,24 @@ export function 使用面板机制(配置: 面板机制配置) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.preventDefault();
     isPanelDragging.value = true;
-    // 全程用视口坐标计算, iframe 跟随移动不影响手感。
-    // 注意: iframe 内元素的 getBoundingClientRect 是 iframe 局部坐标, 要加上 iframe 原点才是视口坐标
     const panelEl = headerEl.value?.closest(`.${配置.面板类名}`) as HTMLElement | null;
     const panelRect = panelEl?.getBoundingClientRect();
     const fr = frame.value?.getBoundingClientRect();
-    const panelLeftV = (panelRect?.left ?? 0) + (fr?.left ?? 0);
-    const panelTopV = (panelRect?.top ?? 0) + (fr?.top ?? 0);
     const start = parentClient(e);
-    const grabX = start.x - panelLeftV;
-    const grabY = start.y - panelTopV;
+    const grabX = start.x - ((panelRect?.left ?? 0) + (fr?.left ?? 0));
+    const grabY = start.y - ((panelRect?.top ?? 0) + (fr?.top ?? 0));
     panelPos.value = { ...panelRectView.value };
 
     const onMove = (ev: PointerEvent) => {
-      const point = parentClient(ev);
+      const point = parentClient(ev), 边距 = isNarrow.value ? 4 : 8;
       panelPos.value = {
-        x: clamp(point.x - grabX, 8, Math.max(8, viewportW() - panelW.value - 8)),
+        x: clamp(point.x - grabX, 边距, Math.max(边距, viewportW() - panelW.value - 边距)),
         y: clamp(point.y - grabY, 8, Math.max(8, viewportH() - panelH.value - 8)),
       };
       applyFrame();
     };
-    const onUp = () => {
-      isPanelDragging.value = false;
-      frameWin.value?.removeEventListener('pointermove', onMove);
-      frameWin.value?.removeEventListener('pointerup', onUp);
-      frameWin.value?.removeEventListener('pointercancel', onUp);
-      parentWin.value?.removeEventListener('pointermove', onMove);
-      parentWin.value?.removeEventListener('pointerup', onUp);
-      parentWin.value?.removeEventListener('pointercancel', onUp);
-      persistPrefs();
-    };
-    // 触摸: 锁到面板头部 —— 手指移出 iframe 也不会丢事件; pointercancel 必须收尾,
-    // 否则移动端浏览器把手势判成滚动之后, isPanelDragging 会一直卡在 true。
-    try {
-      (e.currentTarget as HTMLElement | null)?.setPointerCapture?.(e.pointerId);
-    } catch {
-      // 宿主不支持: 双窗监听兜底
-    }
-    frameWin.value?.addEventListener('pointermove', onMove);
-    frameWin.value?.addEventListener('pointerup', onUp);
-    frameWin.value?.addEventListener('pointercancel', onUp);
-    parentWin.value?.addEventListener('pointermove', onMove);
-    parentWin.value?.addEventListener('pointerup', onUp);
-    parentWin.value?.addEventListener('pointercancel', onUp);
+    try { (e.currentTarget as HTMLElement | null)?.setPointerCapture?.(e.pointerId); } catch { /* ignore */ }
+    绑拖动监听(onMove, () => { isPanelDragging.value = false; persistPrefs(); });
   }
 
   // ---------------------------------------------------------------------------
@@ -726,6 +683,9 @@ export function 使用面板机制(配置: 面板机制配置) {
   });
 
   onUnmounted(() => {
+    清理在途拖动?.();
+    if (拖球重置定时器 !== null) window.clearTimeout(拖球重置定时器);
+    拖球重置定时器 = null;
     挂了resize的窗口?.removeEventListener('resize', onViewportResize);
     挂了resize的窗口 = null;
     if (量球定时器 !== null) window.clearInterval(量球定时器);

@@ -1,11 +1,36 @@
 // 共用 · Gemini Decisions API 决策接口层（多 Key 轮询与冷却故障切换 + 连接测试）
 
 export interface 决策答案项 {
-    type?: 'noul' | 'choice' | string;
+    type?: 'noul' | 'choice' | 'score' | string;
     noul?: number;
     choice?: string;
+    score?: number;
     probabilities?: Record<string, number>;
     confidence?: number;
+    error?: unknown;
+    refusal?: unknown;
+}
+
+export function 解析分数答案(
+    ans: 决策答案项 | undefined,
+    最大分 = 3,
+): { score: number; confidence: number } | null {
+    if (!ans || typeof ans !== 'object') return null;
+    if (ans.error || ans.refusal) return null;
+    if (ans.type !== undefined && ans.type !== 'score') return null;
+    if (
+        ans.score === undefined ||
+        ans.score === null ||
+        typeof ans.score === 'boolean' ||
+        (typeof ans.score === 'string' && String(ans.score).trim() === '')
+    ) {
+        return null;
+    }
+    const score = Number(ans.score);
+    if (!Number.isFinite(score) || score < 0 || score > 最大分) return null;
+    const conf = Number(ans.confidence);
+    const confidence = Number.isFinite(conf) ? Math.max(0, Math.min(1, conf)) : 0;
+    return { score, confidence };
 }
 
 export interface 决策调用选项 {
@@ -128,13 +153,6 @@ export function 是否Google决策域(url: string): boolean {
 const 最大决策密钥数 = 32;
 /** 单次决策调用的总时间预算：N 个 Key × 单 Key 超时不该让一轮卡到几分钟 */
 const 默认决策总预算毫秒 = 60_000;
-
-/** 一次调用最多用多少个 Key：按轮询起点顺序挑前 `上限` 个可用 Key（不改 解析决策密钥池，UI 仍显示真实 Key 数） */
-function 截取候选(candidates: Array<{ key: string; index: number }>, 上限 = 最大决策密钥数) {
-    if (candidates.length <= 上限) return candidates;
-    console.warn(`[决策接口] 可用密钥 ${candidates.length} 个，超过单轮上限 ${上限}，本次只使用前 ${上限} 个`);
-    return candidates.slice(0, 上限);
-}
 
 /** 总预算：合法的 opts.总超时毫秒，否则默认 60s；非法值（NaN/负/非数）一律回默认 */
 function 取总预算毫秒(v: unknown): number {
@@ -297,7 +315,8 @@ export async function 调用决策接口(opts: 决策调用选项): Promise<决�
         return null;
     }
 
-    const now = (opts.nowFn ?? Date.now)();
+    const nowFn = opts.nowFn ?? Date.now;
+    const now = nowFn();
     const keys = 解析决策密钥池(opts.settings?.决策?.密钥);
     const timeoutMs = 钳制超时毫秒(opts.settings, opts.timeoutMs);
     const body = JSON.stringify({ model, input: opts.input, questions: opts.questions });
@@ -339,119 +358,132 @@ export async function 调用决策接口(opts: 决策调用选项): Promise<决�
         }
     }
 
-    const totalStart = Date.now();
+    const totalStart = nowFn();
     const 总预算 = 取总预算毫秒(opts.总超时毫秒);
     const deadline = totalStart + 总预算;
-    const 候选们 = 截取候选(candidates);
     const 被他人租用 = (key: string): boolean => {
         const kk = 密钥键(key);
         const 租约 = kk ? 共享.leases[kk] : undefined;
         return !!(kk && 租约 && 租约.owner !== 调用标识 && 租约.until > now);
     };
-    const 全部在途 = 候选们.length > 1 && 候选们.every(({ key }) => 被他人租用(key));
-    for (const { key, index } of 候选们) {
-        if (opts.signal?.aborted) return null;
-        // 进入每个 Key 前检查剩余预算：超支就不再试下一个（总耗时不会超过 N×timeout）
-        const 剩余预算 = deadline - Date.now();
-        if (剩余预算 <= 0) {
-            console.warn(`[决策接口] 本次总时间预算 ${Math.round(总预算 / 1000)}s 已用尽，停止尝试剩余密钥`);
-            break;
-        }
-        const mask = index >= 0 ? 掩码密钥(key, index) : '(无密钥)';
-        const 此刻 = (opts.nowFn ?? Date.now)();
-        const kk = 密钥键(key);
-        const 在途 = kk ? 共享.leases[kk] : undefined;
-        // 多 Key 时优先避开别的 iframe 正在用的 Key；单 Key 不能因此静默跳过（否则并发直接失能）
-        if (kk && 在途 && 在途.owner !== 调用标识 && 在途.until > 此刻 && candidates.length > 1 && !全部在途) continue;
-        if (kk) 共享.leases[kk] = { until: 此刻 + Math.min(60_000, timeoutMs) + 2_000, owner: 调用标识 };
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (key) headers['x-goog-api-key'] = key;
-
-        try {
-            const outcome = await 发起带超时请求(
-                fetchFn,
-                endpoint,
-                { method: 'POST', headers, body },
-                Math.min(timeoutMs, 剩余预算),
-                opts.signal,
-                async (res, signal) => {
-                    if (res.ok) {
-                        try {
-                            const json: any = await res.json();
-                            return { ok: true as const, parseFailed: false as const, json };
-                        } catch (parseErr) {
-                            if (signal.aborted) throw parseErr;
-                            return { ok: true as const, parseFailed: true as const, parseErr };
-                        }
-                    }
-                    let errText = '';
-                    try {
-                        errText = await res.text();
-                    } catch (readErr) {
-                        if (signal.aborted) throw readErr;
-                        errText = '';
-                    }
-                    return { ok: false as const, res, errText };
-                },
-            );
-            if (outcome.ok) {
-                if (outcome.parseFailed) {
-                    console.warn(`[决策接口] ${mask} 响应 JSON 解析失败，本轮降级跳过:`, outcome.parseErr);
-                    continue;
-                }
-                const json = outcome.json;
-                if (!json || typeof json !== 'object' || !json.answers || typeof json.answers !== 'object') {
-                    console.warn(`[决策接口] ${mask} 响应缺少 answers 字段，本轮降级跳过`);
-                    continue;
-                }
-                if (kk) delete 共享.cooldowns[kk];
-                if (keys.length > 0 && index >= 0) 共享.roundRobinIndex[游标桶] = (index + 1) % keys.length;
-                const inputTokens = typeof json.usage?.total_input_tokens === 'number' ? json.usage.total_input_tokens : undefined;
-                return {
-                    answers: json.answers as Record<string, 决策答案项>,
-                    usage: json.usage,
-                    使用密钥序号: index >= 0 ? index + 1 : 0,
-                    使用密钥掩码: mask,
-                    输入token: inputTokens,
-                    耗时ms: Math.max(0, Date.now() - totalStart),
-                };
-            }
-
-            const { res, errText } = outcome;
-            const safeErr = 脱敏错误文本(errText, keys);
-            const isRateLimit = res.status === 429 || /RESOURCE_EXHAUSTED|quota|rate.?limit/i.test(errText);
-            if (isRateLimit) {
-                if (key) {
-                    const cooldownMs = 解析限流冷却毫秒(res, errText);
-                    共享.cooldowns[kk] = { until: (opts.nowFn ?? Date.now)() + cooldownMs, reason: `HTTP ${res.status}` };
-                    console.warn(`[决策接口] ${mask} 触发限流(${res.status})，冷却 ${Math.round(cooldownMs / 1000)}s，切换下一个密钥`);
-                } else {
-                    console.warn(`[决策接口] ${mask} 触发限流(${res.status}): ${safeErr}`);
-                }
-                continue;
-            }
-            if (res.status === 401 || res.status === 403) {
-                if (key) {
-                    共享.cooldowns[kk] = { until: (opts.nowFn ?? Date.now)() + 600_000, reason: `HTTP ${res.status}` };
-                    console.warn(`[决策接口] ${mask} 鉴权失败(${res.status})，冷却 600s，切换下一个密钥`);
-                } else {
-                    console.warn(`[决策接口] ${mask} 鉴权失败(${res.status}): ${safeErr}`);
-                }
-                continue;
-            }
-            if (res.status >= 500) {
-                console.warn(`[决策接口] ${mask} 服务端异常(HTTP ${res.status}): ${safeErr}`);
-                continue;
-            }
-            console.warn(`[决策接口] ${mask} 请求被拒绝(HTTP ${res.status}): ${safeErr}`);
-            return null;
-        } catch (error) {
+    const 全部在途 = candidates.length > 1 && candidates.every(({ key }) => 被他人租用(key));
+    const 被跳过在途: 候选项[] = [];
+    const 尝试批次们: Array<{ 列表: 候选项[]; 允许跳过在途: boolean }> = [
+        { 列表: candidates, 允许跳过在途: candidates.length > 1 && !全部在途 },
+        { 列表: 被跳过在途, 允许跳过在途: false },
+    ];
+    for (const { 列表, 允许跳过在途 } of 尝试批次们) {
+        for (const { key, index } of 列表) {
             if (opts.signal?.aborted) return null;
-            const msg = 脱敏错误文本(error instanceof Error ? error.message : String(error), keys);
-            console.warn(`[决策接口] ${mask} 网络或超时异常(${msg})`);
-            continue;
-        } finally {
-            if (kk && 共享.leases[kk]?.owner === 调用标识) delete 共享.leases[kk];
+            // 进入每个 Key 前检查剩余预算：超支就不再试下一个（总耗时不会超过 N×timeout）
+            const 剩余预算 = deadline - nowFn();
+            if (剩余预算 <= 0) {
+                console.warn(`[决策接口] 本次总时间预算 ${Math.round(总预算 / 1000)}s 已用尽，停止尝试剩余密钥`);
+                return null;
+            }
+            const mask = index >= 0 ? 掩码密钥(key, index) : '(无密钥)';
+            const 此刻 = nowFn();
+            const kk = 密钥键(key);
+            if (允许跳过在途) {
+                const 在途 = kk ? 共享.leases[kk] : undefined;
+                // 多 Key 时优先避开别的 iframe 正在用的 Key；单 Key 不能因此静默跳过（否则并发直接失能）
+                if (kk && 在途 && 在途.owner !== 调用标识 && 在途.until > 此刻) {
+                    被跳过在途.push({ key, index });
+                    continue;
+                }
+            } else if (kk && 共享.cooldowns[kk] && 共享.cooldowns[kk].until > 此刻) {
+                continue;
+            }
+            if (kk) 共享.leases[kk] = { until: 此刻 + Math.min(60_000, timeoutMs) + 2_000, owner: 调用标识 };
+            const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+            if (key) headers['x-goog-api-key'] = key;
+
+            try {
+                const outcome = await 发起带超时请求(
+                    fetchFn,
+                    endpoint,
+                    { method: 'POST', headers, body },
+                    Math.min(timeoutMs, 剩余预算),
+                    opts.signal,
+                    async (res, signal) => {
+                        if (res.ok) {
+                            try {
+                                const json: any = await res.json();
+                                return { ok: true as const, parseFailed: false as const, json };
+                            } catch (parseErr) {
+                                if (signal.aborted) throw parseErr;
+                                return { ok: true as const, parseFailed: true as const, parseErr };
+                            }
+                        }
+                        let errText: string;
+                        try {
+                            errText = await res.text();
+                        } catch (readErr) {
+                            if (signal.aborted) throw readErr;
+                            errText = '';
+                        }
+                        return { ok: false as const, res, errText };
+                    },
+                );
+                if (outcome.ok) {
+                    if (outcome.parseFailed) {
+                        console.warn(`[决策接口] ${mask} 响应 JSON 解析失败，本轮降级跳过:`, outcome.parseErr);
+                        continue;
+                    }
+                    const json = outcome.json;
+                    if (!json || typeof json !== 'object' || !json.answers || typeof json.answers !== 'object') {
+                        console.warn(`[决策接口] ${mask} 响应缺少 answers 字段，本轮降级跳过`);
+                        continue;
+                    }
+                    if (kk) delete 共享.cooldowns[kk];
+                    if (keys.length > 0 && index >= 0) 共享.roundRobinIndex[游标桶] = (index + 1) % keys.length;
+                    const inputTokens = typeof json.usage?.total_input_tokens === 'number' ? json.usage.total_input_tokens : undefined;
+                    return {
+                        answers: json.answers as Record<string, 决策答案项>,
+                        usage: json.usage,
+                        使用密钥序号: index >= 0 ? index + 1 : 0,
+                        使用密钥掩码: mask,
+                        输入token: inputTokens,
+                        耗时ms: Math.max(0, nowFn() - totalStart),
+                    };
+                }
+
+                const { res, errText } = outcome;
+                const safeErr = 脱敏错误文本(errText, keys);
+                const isRateLimit = res.status === 429 || /RESOURCE_EXHAUSTED|quota|rate.?limit/i.test(errText);
+                if (isRateLimit) {
+                    if (key) {
+                        const cooldownMs = 解析限流冷却毫秒(res, errText);
+                        共享.cooldowns[kk] = { until: nowFn() + cooldownMs, reason: `HTTP ${res.status}` };
+                        console.warn(`[决策接口] ${mask} 触发限流(${res.status})，冷却 ${Math.round(cooldownMs / 1000)}s，切换下一个密钥`);
+                    } else {
+                        console.warn(`[决策接口] ${mask} 触发限流(${res.status}): ${safeErr}`);
+                    }
+                    continue;
+                }
+                if (res.status === 401 || res.status === 403) {
+                    if (key) {
+                        共享.cooldowns[kk] = { until: nowFn() + 600_000, reason: `HTTP ${res.status}` };
+                        console.warn(`[决策接口] ${mask} 鉴权失败(${res.status})，冷却 600s，切换下一个密钥`);
+                    } else {
+                        console.warn(`[决策接口] ${mask} 鉴权失败(${res.status}): ${safeErr}`);
+                    }
+                    continue;
+                }
+                if (res.status >= 500) {
+                    console.warn(`[决策接口] ${mask} 服务端异常(HTTP ${res.status}): ${safeErr}`);
+                    continue;
+                }
+                console.warn(`[决策接口] ${mask} 请求被拒绝(HTTP ${res.status}): ${safeErr}`);
+                return null;
+            } catch (error) {
+                if (opts.signal?.aborted) return null;
+                const msg = 脱敏错误文本(error instanceof Error ? error.message : String(error), keys);
+                console.warn(`[决策接口] ${mask} 网络或超时异常(${msg})`);
+                continue;
+            } finally {
+                if (kk && 共享.leases[kk]?.owner === 调用标识) delete 共享.leases[kk];
+            }
         }
     }
 
@@ -496,16 +528,9 @@ export async function 测试决策接口(
         };
     }
 
-    const 全部targets = keys.length > 0
+    const targets = keys.length > 0
         ? keys.map((key, idx) => ({ key, 序号: idx + 1, 掩码: 掩码密钥(key, idx) }))
         : [{ key: '', 序号: 1, 掩码: '(无密钥反代)' }];
-    // 测试是用户主动操作：逐 Key 测，不套 60s 总预算（否则多 Key 时会被截断成"只测了几个"）；
-    // 但仍受单轮上限约束，超出部分在明细里明确告知
-    const 超出 = 全部targets.length - 最大决策密钥数;
-    if (超出 > 0) console.warn(`[决策接口] 密钥 ${全部targets.length} 个，超过单轮上限 ${最大决策密钥数}，本次只测试前 ${最大决策密钥数} 个`);
-    const targets = 超出 > 0
-        ? [...全部targets.slice(0, 最大决策密钥数), { key: '', 序号: 0, 掩码: '(超出上限)', 跳过: true, 错误: `另有 ${超出} 个密钥超过单轮上限 ${最大决策密钥数}，本次未测试` }]
-        : 全部targets;
 
     const body = JSON.stringify({
         model,
@@ -525,10 +550,6 @@ export async function 测试决策接口(
     const 明细: 决策测试明细[] = [];
     for (const target of targets) {
         if (opts?.signal?.aborted) break;
-        if ((target as { 跳过?: boolean }).跳过) {
-            明细.push({ 序号: target.序号, 掩码: target.掩码, ok: false, 耗时ms: 0, 错误: (target as { 错误?: string }).错误 });
-            continue;
-        }
         const start = Date.now();
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
         if (target.key) headers['x-goog-api-key'] = target.key;
@@ -541,7 +562,7 @@ export async function 测试决策接口(
                 opts?.signal,
                 async (res, signal) => {
                     if (!res.ok) {
-                        let errText = '';
+                        let errText: string;
                         try {
                             errText = await res.text();
                         } catch (readErr) {

@@ -11,38 +11,6 @@ const 世界书体量告警字符 = 30000;
 const AM正则 = /AM\d{4,}/gi;
 const 默认模板重试等待毫秒 = [500, 1000, 1500] as const;
 
-function 归一宇宙标(raw: string): string | null {
-  const s = String(raw ?? '').trim();
-  if (!s) return null;
-  const e = /earth[-\s_]*(\d{3,6})/i.exec(s);
-  return e ? `earth-${e[1]}` : /\bmcu\b|电影宇宙|199999/i.test(s) ? 'earth-199999' : /\b616\b|主漫画/i.test(s) ? 'earth-616' : /\bultimate\b|终极宇宙|\b1610\b/i.test(s) ? 'earth-1610' : null;
-}
-
-export function 提取当前宇宙(scanText: string, extraVars?: unknown): string | null {
-  if (extraVars && typeof extraVars === 'object') {
-    const q: unknown[] = [extraVars], seen = new Set<unknown>();
-    while (q.length) {
-      const node = q.shift();
-      if (!node || typeof node !== 'object' || seen.has(node)) continue;
-      seen.add(node);
-      for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-        if (k === '当前宇宙' && typeof v === 'string') { const tag = 归一宇宙标(v); if (tag) return tag; }
-        else if (v && typeof v === 'object') q.push(v);
-      }
-    }
-  }
-  const m = /当前宇宙[：:\s]+([^\n\r,，;；]+)/.exec(String(scanText ?? ''));
-  return m ? 归一宇宙标(m[1]) : null;
-}
-
-export function 是错位宇宙条目(entry: any, 当前宇宙: string | null): boolean {
-  if (!当前宇宙 || !entry) return false;
-  const title = String(entry.comment ?? entry.name ?? '').trim(), first = String(entry.content ?? '').trim().split(/\r?\n/, 1)[0] ?? '';
-  const hit = /[·・/](Earth-\d{3,6}|Ultimate|MCU)\b/i.exec(`${title}\n${first}`);
-  const tag = hit ? 归一宇宙标(hit[1]) : null;
-  return !!tag && tag !== 当前宇宙;
-}
-
 const 取消错误 = () => Object.assign(Error('本轮已取消，中止世界书读取'), { name: '失效推进' });
 async function 等或取消(ms: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) throw 取消错误();
@@ -151,9 +119,7 @@ export async function getActiveWorldbookBundle(scanText: string, options: Worldb
   const amExcludes = excludes.filter(w => !宽泛ACU前缀式.test(w));
   const isExcluded = (entry: any) => Boolean(entry && (entry.extra?.yanhuo === true || 是别的插件条目(entry, '烟火') || 命中排除(entry, 取AM关键词(entry).length > 0 ? amExcludes : excludes)));
 
-  let charVars: unknown = null;
-  try { charVars = useHost().vars.get({ type: 'character' }); } catch { /* ignore */ }
-  const curUniv = 提取当前宇宙(scanText, charVars), wrongUniv: string[] = [], exclLabels: string[] = [], exclAM = new Set<string>();
+  const exclLabels: string[] = [], exclAM = new Set<string>();
   const names = 收集书名(!!options.includeGlobal);
   if (!names.length) return 空包(warnings);
 
@@ -181,7 +147,6 @@ export async function getActiveWorldbookBundle(scanText: string, options: Worldb
     for (const entry of list) {
       if (!entry || entry.disable || entry.enabled === false || !entry.content || (factsOnly && 取AM关键词(entry).length > 0)) continue;
       if (isExcluded(entry)) { if (!factsOnly) { exclLabels.push(条目标签(entry)); 取AM关键词(entry).forEach(r => exclAM.add(r)); } continue; }
-      if (是错位宇宙条目(entry, curUniv)) { wrongUniv.push(条目标签(entry)); continue; }
       activatedAll.push(factsOnly ? { 书名: name, entry, 仅设定: true } : { 书名: name, entry });
     }
   };
@@ -235,7 +200,6 @@ export async function getActiveWorldbookBundle(scanText: string, options: Worldb
       : `${ref}: 本轮独立重扫没有读到(扫描文本没有激活含该 AM 的条目)。不补扫旧记忆、不猜映射、不硬凑条数 —— 这条记忆本轮缺失`);
   }
   if (exclSkipAM.length) warnings.push(`已按世界书排除名单跳过 ${exclSkipAM.length} 条 AM 记忆(${exclSkipAM.slice(0, 5).join('、')}${exclSkipAM.length > 5 ? '…' : ''})，不计为异常缺失`);
-  if (wrongUniv.length) { const u = [...new Set(wrongUniv)]; warnings.push(`已按当前宇宙（${curUniv}）过滤 ${u.length} 条错位宇宙分册（${u.slice(0, 5).join('、')}${u.length > 5 ? '…' : ''}）`); }
   const factEntries = entries.filter(e => e.分类 === '设定'), facts = factEntries.map(e => e.text).join('\n\n'), memory = entries.filter(e => e.分类 === '记忆').map(e => e.text).join('\n\n');
   if (facts.length > 世界书体量告警字符) warnings.push(`世界书设定体量较大（${facts.length} 字符，${factEntries.length} 条），建议检查是否存在无关绿灯关键词误触`);
   return { facts, memory, entries, warnings, mode: '独立重扫', sameRequest: false, 缺失AM, 扫描书 };

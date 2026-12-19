@@ -9,6 +9,7 @@ export const 了结注入窗口天数 = 30;
 export const 日程注入窗口天数 = 7;
 export const 日程注入条数 = 3;
 export const 指标注入条数 = 3;
+export const 往事绿灯上限 = 8;
 
 const 注入标签: Readonly<Record<string, string>> = { 描述: '当前', 组织: '归属' };
 const 一日毫秒 = 86400000;
@@ -24,13 +25,15 @@ const 字段行 = (cols: readonly string[] | null, item: Record<string, unknown>
 
 export function 选工作事件(data: WorldData, settings: Settings, evidence: string, 强制: ReadonlySet<string> = new Set()): WorldEvent[] {
   const policy = 取运转策略(settings.运转), len = Math.max(1, data.事件.length), start = (data.统计.推进次数 ?? 0) % len;
+  const followed = new Set(data.关注 ?? []);
   return data.事件.map((event, i) => {
     const pos = (i - start + data.事件.length) % len, due = 已达时刻(data.世界.时间, event.下次判定时间);
     // 正文提及：单字/短名（<2 字）不参与 includes，避免「城」「府」这类短后缀永久高优（与 传播.属于本地 对齐）
     const mentioned = [event.标题, event.组织, event.地点].some(k => { const t = String(k ?? '').trim(); return t.length >= 2 && evidence.includes(t); });
     const waiting = !!event.等待条件 && !mentioned && !due;
-    // 等待条件事件不再被 -10 压底：与进行中同档（10），靠轮换 pos 保证它们也能被复审
-    const priority = 强制.has(事件键(event)) ? 40 : mentioned ? 30 : due ? 20 : waiting || event.阶段 === '进行中' ? 10 : 0;
+    const key = 事件键(event);
+    // 等待条件事件不再被 -10 压底：与进行中同档（10），靠轮换 pos 保证它们也能被复审；玩家关注事件提权至 25
+    const priority = 强制.has(key) ? 40 : mentioned ? 30 : followed.has(key) ? 25 : due ? 20 : waiting || event.阶段 === '进行中' ? 10 : 0;
     return { event, priority, pos };
   }).sort((a, b) => b.priority - a.priority || a.pos - b.pos).slice(0, policy.重点跟进).map(r => r.event);
 }
@@ -38,13 +41,15 @@ export function 选工作事件(data: WorldData, settings: Settings, evidence: s
 export interface 在途事件 { 标题: string; 地点: string; 传播: string; 原因: '在途' | '传不到'; 预计剩余天数: number | null; }
 export interface 公开摘要结果 { text: string; selectedIds: string[]; omittedIds: string[]; 了结Ids: string[]; characters: number; targetCharacters: number; overTarget: boolean; 传播: { 生效: boolean; 说明: string }; 在途: 在途事件[]; }
 export interface 公开摘要选项 { 主角所在?: string; 传讯速度?: 传讯速度; }
-export interface 注入评分上下文 { 今?: number; 主角所在: string; 上次: ReadonlySet<string>; }
+export interface 注入评分上下文 { 今?: number; 主角所在: string; 上次: ReadonlySet<string>; 关注?: ReadonlySet<string>; }
 
 export function 事件注入分(e: WorldEvent, ctx: 注入评分上下文): number {
   const d = 距今天数(e.时间, ctx.今);
+  const key = 事件键(e);
   return (属于本地(e, ctx.主角所在) ? 30 : 0) + (e.规模 === '重大' ? 15 : 0)
     + (e.传播 === '全域' ? 10 : e.传播 === '区域' ? 5 : 0) + (e.阶段 === '进行中' ? 5 : e.阶段 === '收尾' ? -5 : 0)
-    + (d != null && d >= 0 ? (d <= 3 ? 10 : d <= 10 ? 5 : 0) : 0) + (ctx.上次.has(事件键(e)) ? 8 : 0);
+    + (d != null && d >= 0 ? (d <= 3 ? 10 : d <= 10 ? 5 : 0) : 0) + (ctx.上次.has(key) ? 8 : 0)
+    + (ctx.关注?.has(key) ? 18 : 0);
 }
 
 export const 选注入事件 = (候选: readonly WorldEvent[], 条数: number, ctx: 注入评分上下文): WorldEvent[] =>
@@ -82,15 +87,20 @@ function 所在地段(data: WorldData, loc: string): string | null {
 }
 
 export function 取近期日程(data: WorldData, settings: Settings, 今: number | undefined, 主角所在: string): { 日程: WorldData['日程'][number]; 差: number }[] {
-  if (settings.运转.世界日程 === false || 今 == null) return [];
+  const wd = 今 == null && typeof data.世界?.世界日 === 'number' && Number.isFinite(data.世界.世界日) ? Math.floor(data.世界.世界日) : null;
+  if (settings.运转.世界日程 === false || (今 == null && wd == null)) return [];
   const near: { 日程: WorldData['日程'][number]; 差: number }[] = [];
   for (const item of data.日程 ?? []) {
     const cycle = String(item.周期 ?? '').trim();
-    if (/每天|每日/.test(cycle) || !范围对得上(item.范围, 主角所在) || (一次性周期式.test(cycle) && 已过时刻(data.世界?.时间, item.时间))) continue;
-    const t = 解析日期(item.时间)?.天;
-    if (t == null) continue;
-    const diff = Math.round((t - 今) / 一日毫秒);
-    if (diff >= 0 && diff <= 日程注入窗口天数) near.push({ 日程: item.时间?.includes('24:00') ? { ...item, 时间: 清洗24点(item.时间) } : item, 差: diff });
+    if (/每天|每日/.test(cycle) || !范围对得上(item.范围, 主角所在) || (今 != null && 一次性周期式.test(cycle) && 已过时刻(data.世界?.时间, item.时间))) continue;
+    let diff: number | null = null;
+    if (今 != null) {
+      const t = 解析日期(item.时间)?.天;
+      if (t != null) diff = Math.round((t - 今) / 一日毫秒);
+    } else if (wd != null && typeof item.目标世界日 === 'number' && Number.isFinite(item.目标世界日)) {
+      diff = Math.floor(item.目标世界日) - wd;
+    }
+    if (diff != null && diff >= 0 && diff <= 日程注入窗口天数) near.push({ 日程: item.时间?.includes('24:00') ? { ...item, 时间: 清洗24点(item.时间) } : item, 差: diff });
   }
   return near.sort((a, b) => a.差 - b.差).slice(0, 日程注入条数);
 }
@@ -108,15 +118,25 @@ export function 取数据变化(data: WorldData, settings: Settings, 主角所�
 function 时代风向段(data: WorldData, settings: Settings): string | null {
   if (settings.运转.世界形势 === false) return null;
   const list = Object.entries(data.形势 ?? {})
+    .filter(([, v]) => v?.公开性 !== '保密')
     .map(([k, v], idx) => { const name = k.trim(), p = String(v?.进展 ?? '').trim(), text = p || String(v?.概况 ?? '').trim(); return name && text ? { name, text, hasProg: !!p, idx } : null; })
     .filter((x): x is NonNullable<typeof x> => !!x)
     .sort((a, b) => Number(b.hasProg) - Number(a.hasProg) || a.idx - b.idx).slice(0, 3);
   return list.length ? '【时代风向】\n' + list.map(i => `- ${i.name}：${i.text}`).join('\n') : null;
 }
 
+function 本地异象段(data: WorldData, settings: Settings, loc: string): string | null {
+  if (settings.运转.注入保密事件 || !loc) return null;
+  const signs = (data.事件 ?? [])
+    .filter(e => e.公开性 === '保密' && e.阶段 !== '已结束' && Boolean(e.外在征兆?.trim()) && 属于本地(e, loc))
+    .map(e => String(e.外在征兆 ?? '').trim())
+    .slice(0, 2);
+  return signs.length ? '【本地异象（仅表象，内情未明）】\n' + signs.map(s => `- ${s}`).join('\n') : null;
+}
+
 export function 构建公开摘要(data: WorldData, settings: Settings, 选项: 公开摘要选项 = {}): 公开摘要结果 {
   const policy = 取运转策略(settings.运转), loc = String(选项.主角所在 ?? data.世界.主角所在 ?? '').trim(), 今 = 解析日期(data.世界.时间)?.天;
-  const ctx: 注入评分上下文 = { 今, 主角所在: loc, 上次: new Set(data.上次注入 ?? []) };
+  const ctx: 注入评分上下文 = { 今, 主角所在: loc, 上次: new Set(data.上次注入 ?? []), 关注: new Set(data.关注 ?? []) };
   const 判定 = 判传播(settings.运转.传播时滞 !== false, 选项.传讯速度 ?? data.传讯速度, loc, 今, data);
   const heardMap = new Map<WorldEvent, 所闻>();
   const 闻 = (e: WorldEvent) => { let w = heardMap.get(e); if (!w) { w = 推算所闻(e, 判定.上下文!); heardMap.set(e, w); } return w; };
@@ -134,11 +154,12 @@ export function 构建公开摘要(data: WorldData, settings: Settings, 选项: 
   const near = 取近期日程(data, settings, 今, loc), metrics = 取数据变化(data, settings, loc);
   const lines = [
     '[烟火 · 世界动向]',
-    '以下为世界公共气候与动态。请将天时、时代风向与周边动态作为环境底色、街谈巷议或手机/报刊/告示碎片自然渗入叙事，形成远近景层次；角色只能通过合理渠道得知并议论，不可凭空全知，也不要生硬地大段播报。',
+    '以下为世界公共气候与动态。所在地局势、异常指标与本地事件构成当前场景的真实环境制约（物价、通行、戒备与舆论氛围等），叙事须尊重这些现实阻力而非视若无睹；请将天时、时代风向与周边动态自然渗入环境描写、街谈巷议或手机/报刊/告示碎片，角色只能通过合理渠道得知，不可凭空全知，也不要生硬地大段播报。',
     ...(判定.生效 ? ['标"传言"的说法可能走样；标"约N天前的消息"的是所在地最近听到的，远方此刻可能已经变了。'] : []),
     [`世界时间：${data.世界.时间 || '未知'}${loc ? ` ｜ 主角所在：${loc}` : ''}${天时标签 ? ` ｜ ${天时标签}` : ''}`, ...(氛围 ? [`世界氛围：${氛围}`] : [])].join('\n'),
     ...[
       所在地段(data, loc),
+      本地异象段(data, settings, loc),
       时代风向段(data, settings),
       near.length ? '【近期日程】\n' + near.map(({ 日程, 差 }) => `${清洗24点(日程.名称)}（${相对日(差)}${日程.周期 ? `，${日程.周期}` : ''}${范围标注(日程.范围, loc)}）${日程.概况 ? `：${清洗24点(日程.概况)}` : ''}`).join('\n') : null,
       metrics.length ? '【数据变化】\n' + metrics.map(([n, m]) => { const seg = [m.值, m.趋势, 范围标注(m.范围, loc).slice(1)].filter(Boolean).join('，'); return `${n}：${seg}${m.说明 ? `${seg ? '。' : ''}${m.说明}` : ''}`; }).join('\n') : null,
@@ -245,18 +266,26 @@ export function 构建绿灯条目(data: WorldData, settings: Settings, 主角�
       let body: string;
       if (判定.生效) { const w = 推算所闻(e, 判定.上下文!); if (!w.到达) continue; body = w.最新 ? 事件文本(e, w.关系 === '本地', 来路标注(w)) : 传闻文本(e, w); }
       else body = 事件文本(e, !loc || 属于本地(e, loc));
-      const place = String(e.地点 ?? '').trim(), org = String(e.组织 ?? '').trim();
-      const kw = 去重词([title, ...(place && place !== loc ? 提取地区关键词(place, allRegions, data.地区?.[place]?.别名 ?? '') : []), ...提取组织关键词(org, '', data.组织?.[org]?.别名 ?? ''), ...提取负责人关键词(e.代表人物 ?? '')]);
+      const kw = 去重词([title, ...提取负责人关键词(e.代表人物 ?? '')]);
       out.push({ 角色: '事态', 键: 事件键(e), 显示名: title, 关键词: kw.length ? kw : [title], 内容: `[烟火 · 公开事态]\n${body}` });
     }
   }
-  for (const e of data.已结束 ?? []) {
+  const pastCands: Array<{ e: WorldEvent; idx: number; day: number }> = [];
+  (data.已结束 ?? []).forEach((e, idx) => {
     const k = 事件键(e), title = String(e.标题 ?? '').trim(), days = 距今天数(e.结束时间 ?? e.时间, 今);
-    if (e.公开性 !== '公开' || !e.结束原因 || blueEnded.has(k) || !title || (days != null && days > 了结注入窗口天数)) continue;
-    if (判定.生效) { const w = 推算所闻(e, 判定.上下文!); if (!w.到达 || !w.最新) continue; }
-    const kw = 去重词([title, ...提取负责人关键词(e.代表人物 ?? '')]), tm = String(e.时间 ?? '').trim();
-    out.push({ 角色: '往事', 键: k, 显示名: title, 关键词: kw.length ? kw : [title], 内容: `[烟火 · 往事结局]\n已结束事态「${title}」的公开结果${tm ? `（${tm}）` : ''}：\n${e.结束原因}` });
-  }
+    if (e.公开性 !== '公开' || !e.结束原因 || blueEnded.has(k) || !title || (days != null && days > 了结注入窗口天数)) return;
+    if (判定.生效) { const w = 推算所闻(e, 判定.上下文!); if (!w.到达 || !w.最新) return; }
+    const day = 解析日期(e.结束时间 ?? e.时间)?.天 ?? (typeof e.世界日 === 'number' ? e.世界日 * 一日毫秒 : -Infinity);
+    pastCands.push({ e, idx, day });
+  });
+  pastCands
+    .sort((a, b) => Number(b.e.规模 === '重大') - Number(a.e.规模 === '重大') || b.day - a.day || b.idx - a.idx)
+    .slice(0, 往事绿灯上限)
+    .forEach(({ e }) => {
+      const k = 事件键(e), title = String(e.标题 ?? '').trim();
+      const kw = 去重词([title, ...提取负责人关键词(e.代表人物 ?? '')]), tm = String(e.时间 ?? '').trim();
+      out.push({ 角色: '往事', 键: k, 显示名: title, 关键词: kw.length ? kw : [title], 内容: `[烟火 · 往事结局]\n已结束事态「${title}」的公开结果${tm ? `（${tm}）` : ''}：\n${e.结束原因}` });
+    });
   return out;
 }
 

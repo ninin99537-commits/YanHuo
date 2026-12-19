@@ -25,9 +25,9 @@ type 只读联动宿主 = Pick<Host, 'vars' | 'chat'>;
 
 function 是主角私事事务(text: string, player?: string | null): boolean {
   const s = text.trim();
-  if (!s || /吃顿便饭|吃茶|饮茶|同宿|吃早饭|朝食|晚饭|租钱余款|房舍所欠|交割钥匙|立契交割|补齐.*租|租.*小院/.test(s)) return true;
+  if (!s || /吃顿便饭|吃早饭|吃晚饭|聚餐|喝茶|叙旧|同宿|借宿/.test(s)) return true;
   const name = String(player ?? '').trim();
-  return name.length >= 2 && s.includes(name) && /便饭|私宅|租|房契|丫鬟|婢女|行李|盘缠|借宿|叙旧|吃茶/.test(s);
+  return name.length >= 2 && s.includes(name) && /便饭|聚餐|私宅|行李|借宿|叙旧|喝茶|约会/.test(s);
 }
 
 function 提取进行中事务(raw: unknown, player?: string | null): string[] {
@@ -92,7 +92,14 @@ export function 提取彼方公域切片(载荷: Record<string, any> | null | un
   if (!cands.length && !dead.length) return null;
   const clusterCnt = new Map<string, number>();
   for (const x of cands) if (x.聚落键) clusterCnt.set(x.聚落键, (clusterCnt.get(x.聚落键) ?? 0) + 1);
-  for (const x of cands) if (!x.随身 && x.聚落键 && (clusterCnt.get(x.聚落键) ?? 0) >= 4) x.随身 = true;
+  const pKey = 取室内聚落键(pArea);
+  const 聚落属随身 = (clusterKey: string): boolean => {
+    if (随身特征词.test(clusterKey)) return true;
+    if (pArea.length < 2) return false;
+    if (pKey && (clusterKey === pKey || clusterKey.includes(pKey) || pKey.includes(clusterKey))) return true;
+    return clusterKey.includes(pArea) || pArea.includes(clusterKey);
+  };
+  for (const x of cands) if (!x.随身 && x.聚落键 && (clusterCnt.get(x.聚落键) ?? 0) >= 4 && 聚落属随身(x.聚落键)) x.随身 = true;
   cands.sort((a, b) => Number(a.随身) - Number(b.随身) || b.分 - a.分 || b.提及层 - a.提及层 || a.序 - b.序);
 
   const 条目: 彼方人物公域条[] = [];

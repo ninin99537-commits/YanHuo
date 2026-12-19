@@ -10,11 +10,12 @@ import { syncWorldbookEntry } from './inject';
 import { toastError, toastInfo, toastSuccess, toastWarning, 设提示条模式 } from './toast';
 import { 请求并校验 } from '../共用/模型往返';
 import { createTextFilter } from '../共用/楼层标签过滤';
-import { 事件账目, 构建推进弹窗文案, validateAndNormalize } from './世界数据';
+import { 事件账目, 推断传讯速度, 构建推进弹窗文案, validateAndNormalize } from './世界数据';
 import { 解析世界载荷 } from './解析';
 import { 收集推进输入, type 推进消息 } from './更新输入';
 import { 建立世界时间约束, 描述世界日差, 算跨世界日 } from './时间校验';
 import { 构建公开摘要, 选工作事件 } from './公开摘要';
+import { 属于本地 } from './传播';
 import { 版本标签 } from './版本';
 import { 判定给模型, 掷到期判定, 收尾到期判定 } from './到期判定';
 import { 维护节奏 } from './节奏';
@@ -88,6 +89,27 @@ function 计算处理签名(原料: string): string {
   return `h1:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}:${原料.length}`;
 }
 
+export function 同日可节流跳过(
+  data: WorldData,
+  latestReply: string,
+  crossed: ReturnType<typeof 算跨世界日>,
+  新增可见AI: number,
+  本轮到期数: number,
+): boolean {
+  if (新增可见AI >= 3 || 本轮到期数 > 0) return false;
+  if (!crossed || crossed === '首次' || crossed.最多 > 0) return false;
+  const text = String(latestReply ?? '');
+  const curLoc = String(data.世界?.主角所在 ?? '').trim();
+  const keys: string[] = [];
+  for (const ev of data.事件 ?? []) {
+    keys.push(ev.标题, ev.组织);
+    if (ev.地点 && !属于本地(ev, curLoc)) keys.push(ev.地点);
+  }
+  for (const s of data.暗线 ?? []) keys.push(s.标题);
+  for (const r of Object.keys(data.地区 ?? {})) if (r !== curLoc) keys.push(r);
+  return !keys.some(k => { const t = String(k ?? '').trim(); return t.length >= 2 && text.includes(t); });
+}
+
 const 失效错误 = (msg: string) => { const e = Error(msg); e.name = '失效推进'; return e; };
 
 export async function updateWorld(force = false): Promise<推进结果> {
@@ -115,7 +137,7 @@ export async function updateWorld(force = false): Promise<推进结果> {
     设提示条模式(settings.运转.提示条模式);
     if (!settings.启用运转 || (!force && !settings.运转.自动更新)) return { 状态: '跳过', 说明: '世界推进已停用或自动更新已暂停' };
     if (!settings.接口.地址 || !settings.接口.模型) {
-      toastWarning('尚未配置接口地址或模型，请先完成设置', '烟火');
+      if (force) toastWarning('尚未配置接口地址或模型，请先完成设置', '烟火');
       return { 状态: '跳过', 说明: '接口未配置' };
     }
     const host = useHost();
@@ -141,9 +163,23 @@ export async function updateWorld(force = false): Promise<推进结果> {
     if (!force && saved.处理到楼层 > anchor) return { 状态: '跳过', 说明: `楼层 #${anchor} 已包含在已处理进度（#${saved.处理到楼层}）内，不重复推进` };
     const 频率 = Math.max(1, settings.运转.更新频率 ?? 1);
     const 有先前进度 = typeof saved.处理到楼层 === 'number' && Number.isFinite(saved.处理到楼层) && saved.处理到楼层 >= 0;
+    let 新增可见AI = 0;
+    if (有先前进度) {
+      const 上次 = Math.max(saved.锚点楼层, saved.处理到楼层);
+      新增可见AI = anchor > 上次
+        ? host.chat.messages(`${上次 + 1}-${anchor}`, { role: 'assistant' }).filter(m => m.role === 'assistant' && !m.is_hidden).length
+        : 0;
+    }
     if (!force && 频率 > 1 && 有先前进度) {
       const 上次 = Math.max(saved.锚点楼层, saved.处理到楼层);
-      if (anchor - 上次 < 频率) return { 状态: '跳过', 说明: `距上次快照不足 ${频率} 层（上次 #${上次}，本轮 #${anchor}），等凑够 ${频率} 个消息楼层再推进` };
+      if (新增可见AI < 频率) {
+        const 末文 = createTextFilter(settings.标签)(String(host.chat.messages(anchor).at(-1)?.message ?? ''));
+        const 破频跨日 = saved.世界?.时间 ? 算跨世界日(建立世界时间约束(末文, saved.世界.时间), saved.世界.时间) : null;
+        if (!(typeof 破频跨日 === 'object' && 破频跨日 && 破频跨日.最多 > 0)) {
+          return { 状态: '跳过', 说明: `距上次快照不足 ${频率} 条可见 AI 回复（上次 #${上次}，本轮 #${anchor}，新增 ${新增可见AI} 条），等凑够 ${频率} 条 AI 回复再推进` };
+        }
+        console.info('[烟火] 检测到正文跨日，自动打破更新频率等待立即推进');
+      }
     }
     origin = 绑定楼层(anchor);
     if (!origin.聊天) throw Error('当前聊天身份不可确认，未发起推进');
@@ -177,15 +213,20 @@ export async function updateWorld(force = false): Promise<推进结果> {
     const crossed = 算跨世界日(timeConstraint, data.世界.时间);
     const recalled = input.recall.at(-1)?.编码.map(r => r.码) ?? [];
     check();
+    const 本轮判定 = settings.运转.到期掷骰 !== false
+      ? 掷到期判定(data, typeof crossed === 'object' && crossed ? crossed.最少 : 0)
+      : new Map();
+    if (!force && settings.运转.同日节流 && 有先前进度 && data.锚点楼层 >= 0 && 同日可节流跳过(data, input.latestReply, crossed, 新增可见AI, 本轮判定.size)) {
+      const msg = '同日无跨日且无相关世界线索，已节流跳过本轮调用（每 3 轮保底推进）';
+      console.info(`[烟火] ${msg}`);
+      return { 状态: '跳过', 说明: msg };
+    }
     stage = '世界书读取';
     const books = settings.运转.读取世界书 ? await getActiveWorldbookBundle(input.scanText, {
       excludeNames: settings.运转.世界书排除, includeGlobal: settings.运转.读取全局世界书, expectedAM: recalled,
       extraFactsScanText: 收集世界实体扫描词(data), signal,
     }) : null;
     check();
-    const 本轮判定 = settings.运转.到期掷骰 !== false
-      ? 掷到期判定(data, typeof crossed === 'object' && crossed ? crossed.最少 : 0)
-      : new Map();
     const 彼方切片 = settings.运转.联动彼方 !== false ? 读取彼方公域切片(host, anchor, data.世界.主角所在) : null;
     const 彼方人物动向 = 彼方切片 ? 格式化彼方公域切片(彼方切片) : '';
     let workEvents = 选工作事件(data, settings, [input.context, input.reply].join('\n'), new Set(本轮判定.keys())).map(e => e.id || e.标题);
@@ -230,6 +271,7 @@ export async function updateWorld(force = false): Promise<推进结果> {
       备注: notes, 输入来源: books?.entries ?? [], 提交状态: '候选尚未提交', 工作事件: workEvents,
     });
     stage = '模型调用';
+    let 原始世界候选: unknown = null;
     const result = await 请求并校验({
       messages, 预填充: settings.运转.预填充, signal,
       最多尝试: (settings.运转.重试次数 ?? 2) + 1,
@@ -243,6 +285,7 @@ export async function updateWorld(force = false): Promise<推进结果> {
       校验: candidate => {
         stage = '字段校验'; check();
         if (candidate.协议 !== '烟火增量-v2' && candidate.协议 !== '烟火增量-v1') throw Error('响应必须声明协议“烟火增量-v2”，未按形似内容猜测协议');
+        原始世界候选 = candidate.世界;
         return validateAndNormalize(candidate, data, timeConstraint, { 密度: settings.运转.世界密度, 运转: settings.运转, 工作事件: workEvents, 正文: input.latestReply });
       },
       判断错误: (err, phase) => err.name === '失效推进' ? '致命' : phase === '解析' && err.name !== '截断' ? '致命' : phase === '请求' ? '接口' : '反馈',
@@ -258,6 +301,8 @@ export async function updateWorld(force = false): Promise<推进结果> {
       try {
         const 后置 = await 执行后置决策(settings, {
           旧数据: data, 新数据: result.parsed, 前置, 正文: input.reply,
+          世界书: books?.facts ? books.facts.slice(0, 6000) : '',
+          彼方人物动向,
         }, signal);
         if (后置) {
           const 处置 = settings.决策.质检处置 === '回退命中' ? '回退命中' : '仅告警';
@@ -273,6 +318,12 @@ export async function updateWorld(force = false): Promise<推进结果> {
     const 收尾 = 收尾到期判定(data, result.parsed, 工作集判定);
     result.parsed = { ...收尾.数据, 维护备注: [...(收尾.数据.维护备注 ?? []), ...收尾.备注, ...后置备注] };
     const 节奏 = 维护节奏(data, result.parsed, 事件账目(data.事件, result.parsed.事件).added.length);
+    const 自动速度 = (data.统计.推进次数 ?? 0) === 0 && 世界状态存档.读传讯速度() === '未选'
+      ? 推断传讯速度(原始世界候选, result.parsed)
+      : null;
+    if (自动速度 && 世界状态存档.设传讯速度(自动速度)) {
+      result.parsed = { ...result.parsed, 传讯速度: 自动速度, 维护备注: [...(result.parsed.维护备注 ?? []), `已按世界观自动设定传讯速度：${自动速度}（可在首页随时调整）`] };
+    }
     const 本轮注入 = 构建公开摘要({ ...result.parsed, 上次注入: data.上次注入 }, getFreshSettings()).selectedIds;
     const candidate = {
       ...result.parsed, 上次注入: 本轮注入, 处理签名: fingerprint,
@@ -305,7 +356,7 @@ export async function updateWorld(force = false): Promise<推进结果> {
     const projection = synced.摘要 ?? 构建公开摘要(投影视图, current);
     if (projection.overTarget) {
       debug.record({ 备注: [...(debug.log?.备注 ?? notes), `公开摘要${projection.characters}字符超过目标${projection.targetCharacters}字符：完整条目未截断，不冒充token计数`] });
-      toastWarning('公开摘要超过字符目标，内容仍完整保留；可调整整条摘要名额', '烟火');
+      toastWarning('公开摘要篇幅较长，内容仍完整保留；可在设置里调低「运转密度」精简条数', '烟火');
     }
     if (projection.传播.说明) debug.record({ 备注: [...(debug.log?.备注 ?? []), projection.传播.说明] });
     debug.record({ 提交状态: synced.状态 === '已同步' ? '快照及世界书已同步' : synced.说明 });

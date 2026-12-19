@@ -28,8 +28,24 @@ export function 按权重取(权重: Readonly<Record<判定结果, number>>, r: 
 export function 掷到期判定(data: Pick<WorldData, '事件' | '世界'>, 至少跨日: number, 随机: () => number = 真随机): Map<string, 到期判定> {
   const out = new Map<string, 到期判定>();
   const base = 解析日期(data.世界?.时间)?.天;
-  if (base == null) return out;
   const days = Math.max(0, 至少跨日);
+  if (base == null) {
+    // 架空历法兜底：优先按「判定世界日」精准对齐；无判定世界日时，跨日 >= 1 照常字面匹配兜底
+    const curWd = typeof data.世界?.世界日 === 'number' && Number.isFinite(data.世界.世界日) ? Math.floor(data.世界.世界日) : null;
+    const cur = String(data.世界?.时间 ?? '').trim();
+    for (const ev of data.事件 ?? []) {
+      const 到期 = String(ev.下次判定时间 ?? '').trim();
+      if (!到期) continue;
+      const byWorldDay = curWd != null && typeof ev.判定世界日 === 'number' && Number.isFinite(ev.判定世界日) && curWd + days >= ev.判定世界日;
+      const byText = days > 0 && (days >= 30 || 到期 === cur || /次日|明日|翌日|今日|本日|当天/.test(到期));
+      if (!byWorldDay && !byText) continue;
+      const key = 事件键(ev);
+      if (days >= 30) out.set(key, { 到期, 结果: '推进' });
+      else if (ev.判定?.到期 === 到期) out.set(key, ev.判定);
+      else out.set(key, { 到期, 结果: 按权重取(ev.规模 === '重大' ? 判定权重.重大 : 判定权重.常规, 随机()) });
+    }
+    return out;
+  }
   const dueDay = base + days * 一日毫秒;
   const baseMin = days === 0 ? 提取时分分钟(data.世界?.时间) : null;
   for (const ev of data.事件 ?? []) {

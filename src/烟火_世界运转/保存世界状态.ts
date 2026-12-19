@@ -2,7 +2,7 @@ import { klona } from 'klona';
 import { useHost } from './host';
 import { 判定结果表, 安全键名, 是世界历法, 是传讯速度, 是对象, 迁移旧键名, type 传讯速度, type EventEvolution, type WorldArchivedFaction, type WorldArchivedTrend, type WorldData, type WorldEvent, type WorldFaction, type WorldMetric, type WorldOccasion, type WorldRegion, type WorldSeed, type WorldTrend } from './schema';
 import { getSettings } from './settings';
-import { toastError } from './toast';
+import { toastError, toastWarning } from './toast';
 import { 取层, 规范化事件字段, 规范化条目 } from './世界字段表';
 import { 清洗24点 } from './时间校验';
 import { 取最新有效, type 快照存储 } from '../共用/楼层快照';
@@ -51,6 +51,7 @@ export function 入池(前缀: string, 条目们: readonly unknown[], 池: 归�
 }
 
 let 存档读取失败 = false;
+let 上次超窗提醒键 = '';
 
 export function 读归档池(): 归档池 {
   const 池 = useHost().vars.get({ type: 'chat' })?.[ARCHIVE_KEY];
@@ -152,17 +153,25 @@ function 已接受快照(s: any, m: ChatMeta, k: string): any | null {
   return !p ? null : !p.提交号 && !exp ? p : p.提交号 === exp ? p : null;
 }
 
+const 非负整 = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : undefined);
+
 function 重建事件(list: unknown[]): WorldEvent[] {
   const out: WorldEvent[] = [];
   for (const item of list) {
     if (!item || typeof item !== 'object') continue;
     const o = item as WorldEvent, fields = 规范化事件字段(o as unknown as Record<string, unknown>, '快照');
     if (!fields) continue;
+    const evDay = 非负整(o.世界日), dueDay = 非负整(o.判定世界日);
     out.push({
       id: typeof o.id === 'string' ? o.id : '', ...(fields as unknown as Omit<WorldEvent, 'id' | '演变'>),
       ...Object.fromEntries((['结束原因', '等待条件', '下次判定时间'] as const).filter(k => typeof o[k] === 'string').map(k => [k, k === '下次判定时间' ? 清洗24点(o[k]!) : o[k]])),
       ...(o.判定 && typeof o.判定 === 'object' && typeof o.判定.到期 === 'string' && 判定结果表.includes(o.判定.结果) ? { 判定: { 到期: o.判定.到期, 结果: o.判定.结果 } } : {}),
-      演变: Array.isArray(o.演变) ? o.演变.filter((s): s is EventEvolution => !!s && typeof s === 'object' && typeof s.变化 === 'string').map(s => ({ 时间: String(s.时间 ?? ''), 变化: String(s.变化) })) : [],
+      ...(evDay !== undefined ? { 世界日: evDay } : {}),
+      ...(dueDay !== undefined ? { 判定世界日: dueDay } : {}),
+      演变: Array.isArray(o.演变) ? o.演变.filter((s): s is EventEvolution => !!s && typeof s === 'object' && typeof s.变化 === 'string').map(s => {
+        const sd = 非负整(s.世界日);
+        return { 时间: String(s.时间 ?? ''), 变化: String(s.变化), ...(sd !== undefined ? { 世界日: sd } : {}) };
+      }) : [],
     });
   }
   return out;
@@ -177,7 +186,12 @@ const 带时间戳 = <T extends object>(item: T, raw: Record<string, unknown>): 
 };
 
 const 重建暗线 = (list: unknown[]): WorldSeed[] => list.filter(是对象).map(r => { const s = 规范化条目<WorldSeed>(取层('暗线'), r); if (typeof r.结束原因 === 'string' && r.结束原因) s.结束原因 = r.结束原因; return 带时间戳(s, r); });
-const 重建日程 = (list: unknown[]): WorldOccasion[] => list.filter(是对象).map(o => 带时间戳(规范化条目<WorldOccasion>(取层('日程'), o), o));
+const 重建日程 = (list: unknown[]): WorldOccasion[] => list.filter(是对象).map(o => {
+  const item = 带时间戳(规范化条目<WorldOccasion>(取层('日程'), o), o);
+  const td = 非负整(o.目标世界日);
+  if (td !== undefined) item.目标世界日 = td;
+  return item;
+});
 const 重建命名归档 = <T extends { 名称: string }>(list: unknown[], layer: '组织' | '形势', tk: string, withSt = false): T[] =>
   list.filter(是对象).filter(i => typeof i.名称 === 'string' && i.名称.trim().length > 0).map(raw => {
     const r = raw as Record<string, unknown>;
@@ -211,9 +225,11 @@ export function sanitizeSnapshot(原快照: Record<string, any>, 池: 归档池 
     const 串 = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
     const 文本键 = (k: string) => (串(snapshot.世界[k]) ? { [k]: 串(snapshot.世界[k]) } : {});
     const 历法 = 串(snapshot.世界.历法);
+    const wd = 非负整(snapshot.世界.世界日);
     data.世界 = {
       时间: 清洗24点(串(snapshot.世界.时间)), 氛围: 串(snapshot.世界.氛围), ...(串(snapshot.世界.主角所在) ? { 主角所在: 串(snapshot.世界.主角所在) } : {}),
       ...(是世界历法(历法) ? { 历法 } : {}), ...文本键('纪元'), ...文本键('天时'),
+      ...(wd !== undefined ? { 世界日: wd } : {}),
     } as WorldData['世界'];
   }
   const active = Array.isArray(snapshot.事件) ? 重建事件(snapshot.事件) : [];
@@ -239,6 +255,7 @@ export function sanitizeSnapshot(原快照: Record<string, any>, 池: 归档池 
     };
   }
   if (Array.isArray(snapshot.上次注入)) data.上次注入 = snapshot.上次注入.filter((k: unknown): k is string => typeof k === 'string' && k.length > 0);
+  if (Array.isArray(snapshot.关注)) data.关注 = snapshot.关注.filter((k: unknown): k is string => typeof k === 'string' && k.length > 0);
   if (Array.isArray(snapshot.维护备注)) data.维护备注 = snapshot.维护备注.filter((k: unknown): k is string => typeof k === 'string' && k.length > 0);
   if (typeof snapshot.写入来源 === 'string' && snapshot.写入来源) data.写入来源 = snapshot.写入来源;
   return data;
@@ -283,7 +300,18 @@ export function loadData(excludeFloor = -1): WorldData {
       return { ...emptyData(), ...元数据字段(meta) };
     }
     if (res.已删楼层.length) { meta.快照楼层 = meta.快照楼层.filter(f => !res.已删楼层.includes(f)); saveMeta(meta); }
-    if (!res.载荷) { 存档读取失败 = false; return { ...emptyData(), ...元数据字段(meta) }; }
+    if (!res.载荷) {
+      if (excludeFloor < 0 && floors.length > 0 && res.已删楼层.length > 0) {
+        const chatId = (() => { try { return useHost().chat.currentChatId?.() ?? ''; } catch { return ''; } })();
+        const warnKey = `${chatId}:${meta.世代 ?? 0}:${meta.修订 ?? 0}`;
+        if (上次超窗提醒键 !== warnKey) {
+          上次超窗提醒键 = warnKey;
+          toastWarning('删楼已超出快照保留窗口，已无可用历史快照，世界已回到初始状态', '烟火');
+        }
+      }
+      存档读取失败 = false;
+      return { ...emptyData(), ...元数据字段(meta) };
+    }
     const snap = accMap.get(res.楼层) ?? res.载荷;
     const 池 = 读归档池();
     const 读回 = { ...sanitizeSnapshot(snap, 池), 锚点楼层: res.楼层, 处理到楼层: 有限数(snap.处理到楼层), 处理签名: typeof snap.处理签名 === 'string' ? snap.处理签名 : '', ...元数据字段(meta) };
@@ -324,6 +352,7 @@ function buildSnapshotPayload(data: WorldData, anchorFloor: number, processedFlo
     维护备注: data.维护备注 ?? [],
     写入来源: data.写入来源 ?? '',
     ...(data.上次注入?.length ? { 上次注入: [...data.上次注入] } : {}),
+    ...(data.关注?.length ? { 关注: [...data.关注] } : {}),
     ...refs,
   };
   return { payload, 新增 };

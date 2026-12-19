@@ -204,12 +204,20 @@ export const useUpdatingStore = defineStore('yanhuo-updating', () => {
 
 const 变更键集 = (前?: Record<string, unknown>, 后?: Record<string, unknown>) =>
   new Set(Object.entries(后 ?? {}).filter(([k, v]) => !前?.[k] || JSON.stringify(前[k]) !== JSON.stringify(v)).map(([k]) => k));
+const 数组变更键集 = <T extends Record<string, any>>(前: readonly T[] | undefined, 后: readonly T[] | undefined, key: keyof T) => {
+  const oldMap = new Map((前 ?? []).map(item => [String(item[key] ?? ''), JSON.stringify(item)]));
+  return new Set((后 ?? []).filter(item => { const k = String(item[key] ?? ''); return k && oldMap.get(k) !== JSON.stringify(item); }).map(item => String(item[key])));
+};
 
 export const useDiffStore = defineStore('yanhuo-diff', () => {
   const 新增事件 = ref<Set<string>>(new Set());
   const 变更事件 = ref<Set<string>>(new Set());
   const 变更组织 = ref<Set<string>>(new Set());
   const 变更地区 = ref<Set<string>>(new Set());
+  const 变更形势 = ref<Set<string>>(new Set());
+  const 变更暗线 = ref<Set<string>>(new Set());
+  const 变更日程 = ref<Set<string>>(new Set());
+  const 变更指标 = ref<Set<string>>(new Set());
   function record(前: WorldData, 后: WorldData) {
     const 旧事件 = new Map((前.事件 ?? []).map(e => [e.id, e]));
     const 新建 = new Set<string>();
@@ -226,13 +234,21 @@ export const useDiffStore = defineStore('yanhuo-diff', () => {
     变更事件.value = 变动;
     变更组织.value = 变更键集(前.组织, 后.组织);
     变更地区.value = 变更键集(前.地区, 后.地区);
+    变更形势.value = 变更键集(前.形势, 后.形势);
+    变更暗线.value = 数组变更键集(前.暗线, 后.暗线, '标题');
+    变更日程.value = 数组变更键集(前.日程, 后.日程, '名称');
+    变更指标.value = 变更键集(前.指标, 后.指标);
   }
   function clear() {
     新增事件.value = new Set();
     变更事件.value = new Set();
     变更组织.value = new Set();
     变更地区.value = new Set();
+    变更形势.value = new Set();
+    变更暗线.value = new Set();
+    变更日程.value = new Set();
+    变更指标.value = new Set();
   }
-  return { 新增事件, 变更事件, 变更组织, 变更地区, record, clear };
+  return { 新增事件, 变更事件, 变更组织, 变更地区, 变更形势, 变更暗线, 变更日程, 变更指标, record, clear };
 });
 

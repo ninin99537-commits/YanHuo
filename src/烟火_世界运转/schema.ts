@@ -24,7 +24,7 @@ export const ApiConfigSchema = z.object({
   直连: bool(true),
   流式: bool(false),
   温度: z.preprocess(空串转未定义, z.coerce.number().default(0.8).transform(v => _.clamp(v, 0, 2))),
-  最大token: 限整(60000, 1, 131072),
+  最大token: 限整(8192, 1, 131072),
 }).prefault({});
 export type ApiConfig = z.infer<typeof ApiConfigSchema>;
 
@@ -51,13 +51,14 @@ export const SettingsSchema = z.object({
   运转: z.object({
     自动更新: bool(true),
     慢一步: bool(false),
+    同日节流: bool(false),
     更新频率: 限整(1, 1),
     自动推进最短字数: 限整(200, 0, 5000),
     快照保留份数: 限整(10, 1, 100),
     读取最近回复数: 限整(3, 1, 20),
     注入世界书条目: bool(true),
     拆分绿灯条目: bool(true),
-    世界书写入目标: z.enum(['角色卡主世界书', '聊天世界书']).default('角色卡主世界书'),
+    世界书写入目标: z.enum(['角色卡主世界书', '聊天世界书']).default('聊天世界书'),
     注入保密事件: bool(false),
     传播时滞: bool(true),
     到期掷骰: bool(true),
@@ -100,25 +101,26 @@ export const 世界历法表: readonly 世界历法[] = ['公历', '年号', '�
 export const 是传讯速度 = (v: unknown): v is 传讯速度 => typeof v === 'string' && (传讯速度表 as readonly string[]).includes(v);
 export const 是世界历法 = (v: unknown): v is 世界历法 => typeof v === 'string' && (世界历法表 as readonly string[]).includes(v);
 
-export interface EventEvolution { 时间: string; 变化: string; }
+export interface EventEvolution { 时间: string; 变化: string; 世界日?: number; }
 export type 判定结果 = '推进' | '僵持' | '受挫';
 export const 判定结果表: readonly 判定结果[] = ['推进', '僵持', '受挫'];
 export interface 到期判定 { 到期: string; 结果: 判定结果; }
 
 export interface WorldEvent {
   id: string; 标题: string; 描述: string; 地点: string; 时间: string;
-  开始时间?: string; 结束时间?: string; 公开时间?: string;
+  /** @deprecated */ 开始时间?: string; /** @deprecated */ 结束时间?: string; 公开时间?: string;
   规模: 事件规模; 传播: 事件传播; 渠道: 事件渠道; 组织: string;
-  参与组织?: string;
+  /** @deprecated */ 参与组织?: string;
   关联形势?: string; 阶段: 事件阶段; 公开性: 事件公开性;
-  前因?: string; 后果?: string; 可复发?: string; 源暗线?: string;
-  代表人物: string; 背景: string; 演变: EventEvolution[];
+  /** @deprecated */ 前因?: string; /** @deprecated */ 后果?: string; /** @deprecated */ 可复发?: string; /** @deprecated */ 源暗线?: string;
+  代表人物: string; 背景: string; 外在征兆?: string; 演变: EventEvolution[];
   结束原因?: string; 等待条件?: string; 下次判定时间?: string; 判定?: 到期判定;
+  世界日?: number; 判定世界日?: number;
 }
 
 export interface WorldFaction {
   目标: string; 动向: string; 背景: string; 覆盖范围: string; 外部关系: string; 负责人: string;
-  现状?: string; 实力?: string; 关系?: string; 所在地区?: string;
+  现状?: string; 实力?: string; /** @deprecated */ 关系?: string; 所在地区?: string;
   别名?: string; 公开性?: 事件公开性; 更新于?: string;
 }
 
@@ -128,18 +130,18 @@ export interface WorldArchivedFaction extends WorldFaction {
 
 export interface WorldRegion {
   概况: string; 局势: string; 主事方: string; 外部关系: string;
-  上级地区?: string; 邻近地区?: string; 别名?: string; 更新于?: string;
+  /** @deprecated */ 上级地区?: string; 邻近地区?: string; 别名?: string; 更新于?: string;
 }
 
-export interface WorldTrend { 概况: string; 进展: string; 走向: string; 背景: string; 更新于?: string; }
+export interface WorldTrend { 概况: string; 进展: string; 走向: string; 背景: string; 公开性?: 事件公开性; 更新于?: string; }
 export interface WorldArchivedTrend extends WorldTrend { 名称: string; 平息时间?: string; 结束原因?: string; }
 export interface WorldSeed {
   标题: string; 线索: string; 指向: string; 成熟度: 暗线成熟度; 触发条件?: string; 结束原因?: string;
-  关联组织?: string; 关联地区?: string; 关联事件?: string; 创建于?: string; 更新于?: string;
+  /** @deprecated */ 关联组织?: string; /** @deprecated */ 关联地区?: string; /** @deprecated */ 关联事件?: string; /** @deprecated */ 创建于?: string; 更新于?: string;
 }
-export interface WorldOccasion { 名称: string; 周期: string; 时间: string; 概况: string; 范围?: string; 后果?: string; 更新于?: string; }
-export interface WorldMetric { 值: string; 趋势: 指标趋势; 说明: string; 范围?: string; 数值?: string; 单位?: string; 基线?: string; 历史?: string; 更新于?: string; }
-export interface WorldInfo { 时间: string; 氛围: string; 主角所在?: string; 历法?: 世界历法; 纪元?: string; 天时?: string; }
+export interface WorldOccasion { 名称: string; 周期: string; 时间: string; 概况: string; 范围?: string; /** @deprecated */ 后果?: string; 更新于?: string; 目标世界日?: number; }
+export interface WorldMetric { 值: string; 趋势: 指标趋势; 说明: string; 范围?: string; /** @deprecated */ 数值?: string; /** @deprecated */ 单位?: string; /** @deprecated */ 基线?: string; /** @deprecated */ 历史?: string; 更新于?: string; }
+export interface WorldInfo { 时间: string; 氛围: string; 主角所在?: string; 历法?: 世界历法; 纪元?: string; 天时?: string; 世界日?: number; }
 export interface WorldStats { 推进次数: number; 最后推进: number; 上次重大事件时间?: string; 上次新增时间?: string; }
 
 export interface WorldData {
@@ -164,6 +166,7 @@ export interface WorldData {
   世代?: number;
   处理签名?: string;
   上次注入?: string[];
+  关注?: string[];
   已失效暗线?: WorldSeed[];
   已过期日程?: WorldOccasion[];
   已解体组织?: WorldArchivedFaction[];

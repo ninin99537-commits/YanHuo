@@ -11,6 +11,7 @@ interface HostChat {
   lastMessageId(): number;
   currentChatId(): string | null;
   currentSwipe(messageId: number): number;
+  insertInput?(text: string): boolean;
 }
 
 interface HostEvents {
@@ -91,6 +92,16 @@ function createTavernHost(): Host {
         return msg.swipe_id;
       },
       currentChatId: () => tryOr(() => SillyTavern.getCurrentChatId(), null),
+      insertInput: text => tryOr(() => {
+        const doc = window.parent?.document ?? document;
+        const el = doc.querySelector<HTMLTextAreaElement>('#send_textarea');
+        if (!el) return false;
+        const cur = el.value.trim();
+        el.value = cur ? `${cur}\n${text}` : text;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.focus();
+        return true;
+      }, false),
     },
     events: {
       onMessageReceived: l => eventOn(tavern_events.MESSAGE_RECEIVED, l),

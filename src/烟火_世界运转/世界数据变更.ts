@@ -50,7 +50,7 @@ export function 建世界数据环境(): 世界数据环境 {
 
 // 手改/模板入口：NaN / Infinity 不许被 String() 写成 "NaN"/"Infinity" 落进存档 —— 统一当空串（与本地"不抛错、给空值"的风格一致）
 const 文本 = (v: unknown) => (typeof v === 'number' && !Number.isFinite(v) ? '' : String(v ?? '').trim());
-const 需清洗时间的键 = new Set(['时间', '开始时间', '结束时间', '公开时间', '下次判定时间']);
+const 需清洗时间的键 = new Set(['时间', '公开时间', '下次判定时间']);
 const 拒绝 = (data: WorldData, reason: string): 变更返回 => ({ 数据: data, 说明: '', 拒绝: reason });
 const 构条目 = (defs: ReturnType<typeof 全部字段>, raw: Record<string, any>, old: Record<string, any> = {}, nameKey = '', name?: string): Record<string, string> =>
   Object.fromEntries(defs.flatMap(f => {
@@ -61,22 +61,17 @@ const 构条目 = (defs: ReturnType<typeof 全部字段>, raw: Record<string, an
 const 只写改动 = (draft: Record<string, any>, base: Record<string, any> | undefined, cur: Record<string, any>): Record<string, any> =>
   Object.fromEntries(Object.entries(draft).map(([k, v]) => [k, base && JSON.stringify(base[k] ?? '') === JSON.stringify(v ?? '') && Object.prototype.hasOwnProperty.call(cur, k) ? cur[k] : v]));
 const 内容有变 = (defs: readonly 字段定义[], item: Record<string, any>, old: Record<string, any>): boolean =>
-  defs.some(f => f.键 !== '更新于' && f.键 !== '创建于' && 文本(item[f.键]) !== 文本(old[f.键]));
-// 脚本维护 更新于/创建于：新建或有变化 → 本轮世界时间；无变化沿用旧值（空则不落键）；面板传入的时间一律不采用
+  defs.some(f => f.键 !== '更新于' && 文本(item[f.键]) !== 文本(old[f.键]));
+// 脚本维护 更新于：新建或有变化 → 本轮世界时间；无变化沿用旧值（空则不落键）；面板传入的时间一律不采用
 const 维护时间戳 = (
   item: Record<string, any>,
   old: Record<string, any> | undefined,
   defs: readonly 字段定义[],
   世界时间: string,
   新条目: boolean,
-  创建于原值 = '',
 ): void => {
   const 更新 = 新条目 || !old || 内容有变(defs, item, old) ? 世界时间 : 文本(old.更新于);
   if (更新) item.更新于 = 更新; else delete item.更新于;
-  if (defs.some(f => f.键 === '创建于')) {
-    const 创建 = 新条目 ? 世界时间 : (文本(old?.创建于) || 文本(创建于原值) || 世界时间);
-    if (创建) item.创建于 = 创建; else delete item.创建于;
-  }
 };
 
 function 同步世界书(data: WorldData, env: 世界数据环境): '已同步' | '同步中' | '未启用' {
@@ -211,7 +206,7 @@ export function 保存世界条目(
   const oldItem = idx >= 0 ? list[idx] : {};
   const item = 构条目(全部字段(def), 只写改动(草稿, 基准, oldItem), oldItem, k, name);
   if (层 === '暗线' || 层 === '日程') {
-    维护时间戳(item, idx >= 0 ? oldItem : undefined, def.字段, 清洗24点(文本(数据.世界.时间)), idx < 0, 层 === '暗线' ? 文本(基准?.创建于) : '');
+    维护时间戳(item, idx >= 0 ? oldItem : undefined, def.字段, 清洗24点(文本(数据.世界.时间)), idx < 0);
   }
   if (层 === '暗线' && (item.成熟度 === '已发生' || item.成熟度 === '已失效')) {
     if (idx >= 0) list.splice(idx, 1);
@@ -276,17 +271,9 @@ export function 保存事件(数据: WorldData, 草稿: WorldEvent, 环境: 世�
     演变: exists ? [...((cur.演变 as WorldEvent['演变']) ?? [])] : [],
   };
   const 世界时间 = 清洗24点(文本(数据.世界.时间));
-  // 重新打开/仍在进行中的事件不应带着旧的结束字段
+  // 重新打开/仍在进行中的事件不应带着旧的结束原因
   if (toActive) {
     delete item.结束原因;
-    delete item.结束时间;
-  }
-  if (!exists && !文本(item.开始时间)) {
-    const 开始 = timeVal || 世界时间;
-    if (开始) item.开始时间 = 开始;
-  }
-  if (stage === '已结束' && cur.阶段 !== '已结束' && !文本(item.结束时间) && 世界时间) {
-    item.结束时间 = 世界时间;
   }
   if (cur.公开性 === '保密' && item.公开性 === '公开' && !文本(item.公开时间) && 世界时间) {
     item.公开时间 = 世界时间;
@@ -311,6 +298,16 @@ export function 保存事件(数据: WorldData, 草稿: WorldEvent, 环境: 世�
   return 落盘并同步(最终数据, 环境, `已保存事件修改${处数 > 0 ? `；已清理 ${处数} 处事件引用` : ''}`);
 }
 
+export function 切换关注事件(数据: WorldData, eventKey: string, 环境: 世界数据环境): 变更返回 {
+  const key = 文本(eventKey);
+  if (!key) return 拒绝(数据, '事件标识为空');
+  const prev = 数据.关注 ?? [];
+  const has = prev.includes(key);
+  const nextFollow = has ? prev.filter(k => k !== key) : [...prev, key];
+  const next: WorldData = { ...数据, 关注: nextFollow.length ? nextFollow : undefined };
+  return 落盘并同步(next, 环境, has ? '已取消关注该事态' : '已关注该事态（将优先推进与呈现）');
+}
+
 export function 移除事件(数据: WorldData, id: string, 环境: 世界数据环境): 变更返回 {
   const target = 文本(id);
   if (!target) return 拒绝(数据, '事件标识为空，请先保存这条旧事件以分配标识');
@@ -318,7 +315,14 @@ export function 移除事件(数据: WorldData, id: string, 环境: 世界数据
   const ended = 数据.已结束 ?? [];
   const hit = active.find(e => e.id === target) ?? ended.find(e => e.id === target);
   if (!hit) return { 数据, 说明: '这条事件已经不在清单里了' };
-  const 去掉后: WorldData = { ...数据, 事件: active.filter(e => e.id !== target), 已结束: ended.filter(e => e.id !== target) };
+  const followKeys = new Set([target, 文本(hit.标题)].filter(Boolean));
+  const nextFollow = (数据.关注 ?? []).filter(k => !followKeys.has(k));
+  const 去掉后: WorldData = {
+    ...数据,
+    事件: active.filter(e => e.id !== target),
+    已结束: ended.filter(e => e.id !== target),
+    ...(nextFollow.length ? { 关注: nextFollow } : { 关注: undefined }),
+  };
   const 替换 = new Map<string, string | null>([[target, null]]);
   const 旧标题 = 文本(hit.标题);
   if (旧标题) 替换.set(旧标题, null);

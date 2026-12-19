@@ -194,39 +194,30 @@ async function 直连请求(p: { base: string; 密钥: string; 模型: string; �
 export interface 测试连接结果 { 可用: boolean; 回复?: string; 提示: string; 耗时毫秒: number; 探测: string[]; }
 const fmtSec = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
-export async function 测试连接(apiOverride?: ApiConfig, options: { 短超时毫秒?: number; 满超时毫秒?: number } = {}): Promise<测试连接结果> {
+export async function 测试连接(apiOverride?: ApiConfig, options: { 超时毫秒?: number; 短超时毫秒?: number; 满超时毫秒?: number } = {}): Promise<测试连接结果> {
   const tStart = Date.now(), cfg = apiOverride ?? getSettings().接口, base = normalizeBaseUrl(cfg.地址);
   if (!base) return { 可用: false, 提示: '请先填写接口地址', 耗时毫秒: 0, 探测: ['配置校验：缺少接口地址'] };
   if (!cfg.模型) return { 可用: false, 提示: '请先选择模型', 耗时毫秒: 0, 探测: ['配置校验：尚未选择模型'] };
-  const 流式 = cfg.流式 ?? false, 最大token = cfg.最大token, 短预算 = Math.min(短探测预算, Math.max(16, 最大token));
+  const 流式 = cfg.流式 ?? false, 最大token = cfg.最大token;
   const 方式 = () => ((cfg.直连 ?? true) ? (直连降级 ? '酒馆转发（直连已降级）' : '直连') : '酒馆转发');
   const 探测 = [`目标：${maskBaseUrl(base)} · 模型=${cfg.模型} · 方式=${方式()} · 流式=${流式 ? '开' : '关'} · 最大token=${最大token}`];
-  const probe = async (budget: number, timeout: number) => {
-    const t0 = Date.now();
-    try { return { text: await chatCompletion([{ role: 'user', content: '收到请只回复两个字: 成功' }], { api: cfg, max_tokens: budget, timeoutMs: timeout }), err: '', ms: Date.now() - t0 }; }
-    catch (e) { return { text: '', err: e instanceof Error ? e.message : String(e), ms: Date.now() - t0 }; }
-  };
-  const failRes = (err: string): 测试连接结果 => ({
+  const timeout = options.超时毫秒 ?? options.满超时毫秒 ?? options.短超时毫秒 ?? 测试满预算超时毫秒;
+  const t0 = Date.now();
+  let text = '', err = '';
+  try {
+    text = await chatCompletion([{ role: 'user', content: '收到请只回复: ok' }], { api: cfg, max_tokens: 最大token, timeoutMs: timeout });
+  } catch (e) {
+    err = e instanceof Error ? e.message : String(e);
+  }
+  const ms = Date.now() - t0;
+  if (text) {
+    const pre = text.trim().slice(0, 40);
+    探测.push(`实参探测(max_tokens=${最大token}, ${方式()}, ${fmtSec(ms)})：成功 →「${pre}」`);
+    return { 可用: true, 回复: text, 提示: `连接成功（${方式()}，max_tokens=${最大token}，${fmtSec(ms)}）：${pre}`, 耗时毫秒: Date.now() - tStart, 探测 };
+  }
+  探测.push(`实参探测(max_tokens=${最大token}, ${方式()}, ${fmtSec(ms)})：失败 → ${err}`);
+  return {
     可用: false, 耗时毫秒: Date.now() - tStart, 探测,
     提示: `测试失败（${fmtSec(Date.now() - tStart)}）：${err}${流式 && /超时|无响应/i.test(err) ? '（当前开启了「流式输出」，建议先关闭流式再测一次）' : ''}`,
-  });
-
-  const r1 = await probe(短预算, options.短超时毫秒 ?? 测试探测超时毫秒);
-  if (r1.text) {
-    const pre = r1.text.trim().slice(0, 40);
-    探测.push(`小预算探测(max_tokens=${短预算}, ${方式()}, ${fmtSec(r1.ms)})：成功 →「${pre}」`);
-    return { 可用: true, 回复: r1.text, 提示: `连接成功（${方式()}，${fmtSec(r1.ms)}）：${pre}`, 耗时毫秒: Date.now() - tStart, 探测 };
-  }
-  探测.push(`小预算探测(max_tokens=${短预算}, ${方式()}, ${fmtSec(r1.ms)})：失败 → ${r1.err}`);
-  if (/没有找到有效的正文|正文内容|正文为空/i.test(r1.err) && 最大token > 短预算) {
-    const r2 = await probe(最大token, options.满超时毫秒 ?? 测试满预算超时毫秒);
-    if (r2.text) {
-      const pre = r2.text.trim().slice(0, 40);
-      探测.push(`满预算复测(max_tokens=${最大token}, ${方式()}, ${fmtSec(r2.ms)})：成功 →「${pre}」`);
-      return { 可用: true, 回复: r2.text, 提示: `连接成功（推理模型，${方式()}：小预算 ${短预算} 被思维链占满，当前最大输出Token ${最大token} 已验证通过，耗时 ${fmtSec(r2.ms)}）：${pre}`, 耗时毫秒: Date.now() - tStart, 探测 };
-    }
-    探测.push(`满预算复测(max_tokens=${最大token}, ${方式()}, ${fmtSec(r2.ms)})：失败 → ${r2.err}`);
-    return failRes(r2.err);
-  }
-  return failRes(r1.err);
+  };
 }

@@ -55,6 +55,8 @@ export interface 后置决策参数 {
   新数据: WorldData;
   前置?: 前置决策 | null;
   正文: string;
+  世界书?: string;
+  彼方人物动向?: string;
 }
 
 const 文本 = (v: unknown): string => String(v ?? '').trim();
@@ -370,6 +372,18 @@ export async function 执行后置决策(
   const preHint = 文本(参数?.前置?.提示文本);
   if (preHint) inputLines.push(`【前置语义信号】\n${preHint}`);
 
+  if (可质检) {
+    const 地区名 = Object.keys(参数?.旧数据?.地区 ?? {}).map(文本).filter(Boolean);
+    const 组织名 = Object.keys(参数?.旧数据?.组织 ?? {}).map(文本).filter(Boolean);
+    if (地区名.length > 0 || 组织名.length > 0) {
+      inputLines.push(`【旧档已知实体】\n地区：${地区名.length > 0 ? 地区名.join('、') : '(无)'}\n组织：${组织名.length > 0 ? 组织名.join('、') : '(无)'}`);
+    }
+    const 世界书 = 文本(参数?.世界书);
+    if (世界书) inputLines.push(`【世界书设定（参考依据）】\n${世界书.slice(0, 6000)}`);
+    const 彼方 = 文本(参数?.彼方人物动向);
+    if (彼方) inputLines.push(`【彼方人物动向（参考依据）】\n${彼方}`);
+  }
+
   if (变化项.length > 0) {
     const changeLines = 变化项.map((item, j) => {
       const base = `#${j}｜${item.类型}｜${item.新.id || '—'}｜${item.新.标题 || '—'}｜变更后：${格式化事件全貌(item.新)}`;
@@ -437,19 +451,19 @@ export async function 执行后置决策(
     }
     return {
       type: 'noul',
-      instructions: `${头}：是否命中——写入正文与旧档案都无依据的公共事实/人物/组织/数字，或无依据推进阶段、结束或补结束原因？合理推断或旧档已有依据则判否。`,
+      instructions: `${头}：是否命中——写入正文、世界书、彼方动向与旧档案都无依据的公共事实/人物/组织/数字，或无依据推进阶段、结束或补结束原因？合理推断或世界书/彼方/旧档已有依据则判否。`,
       criteria: {
         true_description: '存在明显无依据的编造，或无依据地推进阶段/结案/补结束原因',
-        false_description: '属于合理推演或旧档、正文已有依据，未命中问题',
+        false_description: '属于合理推演或旧档、世界书、彼方动向、正文已有依据，未命中问题',
       },
     };
   };
   const 造粗筛题 = (item: (typeof 变化项)[number], j: number): Record<string, any> => ({
     type: 'noul',
-    instructions: `审查【本轮变化项】#${j}（${item.类型}｜${item.新.标题 || '—'}），判断是否存在越界问题：①把主角个人日常/私人行为/室内在场戏立项为公共事件或无任何公共后果；②把保密事件/保密组织内容写进公开字段；③无依据编造公共事实/人物/组织/数字，或无依据推进阶段/结束。合理推断或旧档已有依据则判否。`,
+    instructions: `审查【本轮变化项】#${j}（${item.类型}｜${item.新.标题 || '—'}），判断是否存在越界问题：①把主角个人日常/私人行为/室内在场戏立项为公共事件或无任何公共后果；②把保密事件/保密组织内容写进公开字段；③无依据编造公共事实/人物/组织/数字，或无依据推进阶段/结束。合理推断或世界书/彼方/旧档已有依据则判否。`,
     criteria: {
       true_description: '存在上述任一越界、无依据编造、保密泄露或主角私事立项问题',
-      false_description: '属于合理推演或旧档已有依据，未命中上述问题',
+      false_description: '属于合理推演或旧档、世界书、彼方动向已有依据，未命中上述问题',
     },
   });
 

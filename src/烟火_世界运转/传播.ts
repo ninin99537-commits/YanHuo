@@ -82,6 +82,7 @@ export interface 传播上下文 {
   主角所在: string;
   今: number;
   速度: Exclude<传讯速度, '未选'>;
+  按世界日?: boolean;
 }
 
 export function 推算所闻(event: WorldEvent, 上下文: 传播上下文): 所闻 {
@@ -94,13 +95,18 @@ export function 推算所闻(event: WorldEvent, 上下文: 传播上下文): 所
   const relayed = (关系 !== '本地' && lag > 0) || (level === '本地' && 关系 === '邻近');
   const 渠道性质: 事件渠道 = relayed ? '风闻' : rawCh;
   const 公告 = 渠道性质 === '公告';
-  const latestDay = 解析日期(event.时间)?.天;
+  const 步天 = (t: unknown, wd?: number): number | null => {
+    const parsed = 解析日期(t)?.天;
+    if (parsed != null) return parsed;
+    return 上下文.按世界日 && typeof wd === 'number' && Number.isFinite(wd) ? Math.max(0, Math.floor(wd)) * 一日毫秒 : null;
+  };
+  const latestDay = 步天(event.时间, event.世界日);
   if (latestDay == null) return { 到达: true, 最新: true, 关系, 公告, 渠道性质 };
 
   // 有「公开时间」：早于公开时间的历史演变步不参与传播；过滤后无步则用公开时间合成一步
   const 公开天 = 解析日期((event as { 公开时间?: string }).公开时间)?.天;
   const 全部步 = [
-    ...(event.演变 ?? []).map(s => ({ 天: 解析日期(s.时间)?.天 ?? latestDay, 时间: s.时间 || event.时间, 变化: s.变化 })),
+    ...(event.演变 ?? []).map(s => ({ 天: 步天(s.时间, s.世界日) ?? latestDay, 时间: s.时间 || event.时间, 变化: s.变化 })),
     { 天: latestDay, 时间: event.时间, 变化: '' },
   ];
   const steps = 公开天 == null ? 全部步 : 全部步.filter(s => s.天 >= 公开天);
@@ -119,13 +125,14 @@ export function 推算所闻(event: WorldEvent, 上下文: 传播上下文): 所
 
 export interface 传播判定 { 生效: boolean; 说明: string; 上下文?: 传播上下文; }
 
-export function 判传播(开关: boolean, 速度: 传讯速度 | undefined, 主角所在: string, 今: number | undefined, data: Pick<WorldData, '地区'>): 传播判定 {
+export function 判传播(开关: boolean, 速度: 传讯速度 | undefined, 主角所在: string, 今: number | undefined, data: Pick<WorldData, '地区'> & { 世界?: { 世界日?: number } }): 传播判定 {
   if (!开关) return { 生效: false, 说明: '' };
+  const 虚拟今 = 今 ?? (typeof data.世界?.世界日 === 'number' && Number.isFinite(data.世界.世界日) ? Math.max(0, Math.floor(data.世界.世界日)) * 一日毫秒 : undefined);
   const missing = [
     ...(!速度 || 速度 === '未选' ? ['传讯速度未选'] : []),
     ...(!主角所在 ? ['主角所在未知'] : []),
-    ...(今 == null ? ['世界时间无法换算成公历'] : []),
+    ...(虚拟今 == null ? ['世界时间无法换算成公历'] : []),
   ];
   if (missing.length) return { 生效: false, 说明: `${missing.join(' / ')}，传播时滞未生效` };
-  return { 生效: true, 说明: '', 上下文: { data, 主角所在, 今: 今!, 速度: 速度 as Exclude<传讯速度, '未选'> } };
+  return { 生效: true, 说明: '', 上下文: { data, 主角所在, 今: 虚拟今!, 速度: 速度 as Exclude<传讯速度, '未选'>, ...(今 == null ? { 按世界日: true } : {}) } };
 }

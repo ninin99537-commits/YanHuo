@@ -34,6 +34,9 @@ export function 节奏事实文本(data: Pick<WorldData, '事件' | '已结束' 
   if (!data.世界?.时间) return '';
   const now = 解析日期(data.世界.时间)?.天;
   const { 上次重大事件时间, 上次新增时间 } = 取节奏(data);
+  if (now == null && typeof data.世界?.世界日 === 'number' && Number.isFinite(data.世界.世界日)) {
+    return `截至上次推进的世界时间（世界第 ${Math.max(0, Math.floor(data.世界.世界日))} 日），上次重大事件：${上次重大事件时间 || '尚无记录'}；上次新增公共事态：${上次新增时间 || '尚无记录'}。这只是事实，不是额度，也不要求本次必须生事。`;
+  }
   return `截至上次推进的世界时间，距上次重大事件：${距离(上次重大事件时间, now)}；距上次新增公共事态：${距离(上次新增时间, now)}。这只是事实，不是额度，也不要求本次必须生事。`;
 }
 

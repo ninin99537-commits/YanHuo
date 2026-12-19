@@ -7,10 +7,14 @@ export { 提示条模式列表, 提示条模式默认 };
 export type ToastColors = 提示条配色;
 
 let 当前模式: 提示条模式 = 提示条模式默认;
+let 面板内展示中 = false;
 export function 设提示条模式(值: unknown): void {
   if ((提示条模式列表 as readonly string[]).includes(String(值))) 当前模式 = 值 as 提示条模式;
 }
 export const 取提示条模式 = (): 提示条模式 => 当前模式;
+export function 设面板内展示(开启: boolean): void {
+  面板内展示中 = !!开启;
+}
 
 type 状态监听 = (事件: 提示条状态事件 | null) => void;
 const 状态监听们 = new Set<状态监听>();
@@ -32,7 +36,7 @@ const 提示条 = 建提示条({
   球半径: 悬浮球直径 / 2,
   兜底锚点: (w, h) => ({ x: w - 60, y: h - 130 }),
   堆栈层序: 层序.提示条堆栈,
-  放行: type => 放行提示条(当前模式, type),
+  放行: type => !面板内展示中 && 放行提示条(当前模式, type),
   通知状态: 广播状态,
   外观: {
     圆角: 11,
@@ -55,3 +59,6 @@ export const toastError = 提示条.toastError;
 export const setToastColors = 提示条.setToastColors;
 export const setToastAnchor = 提示条.setToastAnchor;
 export const setToastSuppressed = 提示条.setToastSuppressed;
+export function clearQueuedToasts(): void {
+  提示条.destroy?.();
+}

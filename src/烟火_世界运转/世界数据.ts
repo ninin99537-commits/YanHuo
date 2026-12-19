@@ -1,7 +1,7 @@
-import type { Settings, WorldArchivedFaction, WorldArchivedTrend, WorldData, WorldEvent, WorldFaction, WorldMetric, WorldOccasion, WorldRegion, WorldSeed, WorldTrend, 世界历法 } from './schema';
-import { SEED_MATURITY, 安全键名, 是世界历法, 是对象 as 对象, 迁移枚举值, 迁移旧键名 } from './schema';
+import type { Settings, WorldArchivedFaction, WorldArchivedTrend, WorldData, WorldEvent, WorldFaction, WorldMetric, WorldOccasion, WorldRegion, WorldSeed, WorldTrend, 传讯速度, 世界历法 } from './schema';
+import { SEED_MATURITY, 安全键名, 是世界历法, 是传讯速度, 是对象 as 对象, 迁移枚举值, 迁移旧键名 } from './schema';
 import { EVENT_LIMIT, 取层, 占位词, 沿用条目, 规范化事件字段, 规范化条目, 事件层, type 世界层定义 } from './世界字段表';
-import { 保底世界时间, 已过时刻, 替换日期文本, 清洗24点, 解析日期, type 世界时间约束 } from './时间校验';
+import { 保底世界时间, 已过时刻, 提取正文时间证据, 提取相对天数, 替换日期文本, 清洗24点, 解析日期, type 世界时间约束 } from './时间校验';
 import { 取运转策略, type 运转密度 } from './运转策略';
 
 export const 签事件id = (): string => `e${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -27,7 +27,7 @@ const 合并文本 = (v: unknown, old: string | undefined, f: string) => {
   return !t || (f === '背景' && 占位词(t)) ? old ?? '' : t;
 };
 const 层内容有变 = (l: 世界层定义, next: Record<string, any>, old: Record<string, any> | undefined): boolean =>
-  !old || l.字段.some(f => f.键 !== '更新于' && f.键 !== '创建于' && 文本(next[f.键]) !== 文本(old[f.键]));
+  !old || l.字段.some(f => f.键 !== '更新于' && 文本(next[f.键]) !== 文本(old[f.键]));
 /** 脚本强制维护时间戳：内容有变 → 本轮世界时间；无变化 → 沿用旧值（空则不落键）；新条目 → 本轮世界时间。模型给的值一律不采用 */
 const 盖时间戳 = (next: Record<string, any>, old: Record<string, any> | undefined, l: 世界层定义, time: string): void => {
   const u = !old || 层内容有变(l, next, old) ? time : 文本(old?.更新于);
@@ -35,6 +35,32 @@ const 盖时间戳 = (next: Record<string, any>, old: Record<string, any> | unde
 };
 const 取主城 = (k: string) => { const p = k.split(/[/／]/).map(s => s.trim()).filter(Boolean); return p.length > 1 ? p[0] : ''; };
 const 切双字词 = (s: string) => { const c = s.replace(/[^\u4e00-\u9fa5a-zA-Z0-9]/g, ''); return Array.from({ length: Math.max(0, c.length - 1) }, (_, i) => c.slice(i, i + 2)); };
+
+/** 根据首次建档模型建议、历法或年份自动推断传讯速度；无法把握时返回 null */
+export function 推断传讯速度(rawWorld: unknown, data: Pick<WorldData, '世界'>): Exclude<传讯速度, '未选'> | null {
+  const hint = 对象(rawWorld) ? 文本(rawWorld.传讯速度) : '';
+  if (是传讯速度(hint) && hint !== '未选') return hint;
+  if (data.世界?.历法 === '年号') return '古代';
+  const y = 解析日期(data.世界?.时间)?.年;
+  if (y == null) return null;
+  return y < 1840 ? '古代' : y <= 1960 ? '近代' : '现代';
+}
+
+const 阶段秩: Readonly<Record<string, number>> = { 酝酿: 0, 进行中: 1, 收尾: 2, 已结束: 3 };
+function 找同题活跃事件(ev: WorldEvent, active: readonly WorldEvent[]): WorldEvent | undefined {
+  const nt = ev.标题.trim();
+  if (nt.length < 4) return undefined;
+  const ng = new Set(切双字词(nt));
+  return active.find(old => {
+    const ot = old.标题.trim();
+    if (ot.length < 4) return false;
+    const 同主体 = (Boolean(ev.组织) && ev.组织 === old.组织) || (Boolean(ev.地点) && ev.地点 === old.地点);
+    if (!同主体) return false;
+    if (nt.includes(ot) || ot.includes(nt)) return true;
+    const og = 切双字词(ot), ov = og.filter(g => ng.has(g)).length, ml = Math.min(ng.size, og.length);
+    return ov >= 3 && ml > 0 && ov / ml >= 0.45;
+  });
+}
 
 export function normalizeEvent(raw: any, worldTime: string, old?: WorldEvent): (WorldEvent & { 变化: string }) | null {
   if (!对象(raw)) return null;
@@ -183,6 +209,14 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
 
   const notes: string[] = tRes.备注 ? [tRes.备注] : [];
   const policy = 取运转策略({ 世界密度: options.密度 ?? options.运转?.世界密度 ?? '正常', ...options.运转 });
+  const oldDate = 解析日期(oldData.世界.时间), newDate = 解析日期(time);
+  let worldDay: number | undefined;
+  if (!newDate) {
+    const baseDay = typeof oldData.世界.世界日 === 'number' && Number.isFinite(oldData.世界.世界日) ? Math.max(0, Math.floor(oldData.世界.世界日)) : 0;
+    const sumMinJump = (src: string | undefined) => (src ? 提取正文时间证据(src).reduce((s, e) => s + (e.来源 === '叙述跳跃' && e.跳跃 ? e.跳跃.min : 0), 0) : 0);
+    const delta = sumMinJump(时间约束?.跳跃 ?? undefined) || sumMinJump(options.正文);
+    worldDay = baseDay + delta;
+  }
   const oldEvents = oldData.事件 ?? [];
   const byId = new Map(oldEvents.filter(e => e.id).map(e => [e.id, e]));
   const byTitle = new Map(oldEvents.map(e => [e.标题, e]));
@@ -203,12 +237,9 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
       const prevEnded = ended[endedIdx];
       const stageVal = 文本(迁移枚举值(raw.阶段));
       const newReason = 文本(raw.结束原因, '结束原因');
-      const newEndTime = 清洗24点(文本(raw.结束时间, '结束时间'));
       if ((!stageVal || stageVal === '已结束') && newReason) {
-        const patched: WorldEvent = { ...prevEnded, 结束原因: newReason };
-        if (newEndTime) patched.结束时间 = newEndTime;
-        ended[endedIdx] = patched;
-        notes.push(`已结束事件「${prevEnded.标题}」已补充结束原因${newEndTime ? '与结束时间' : ''}，未重新激活`);
+        ended[endedIdx] = { ...prevEnded, 结束原因: newReason };
+        notes.push(`已结束事件「${prevEnded.标题}」已补充结束原因，未重新激活`);
       } else {
         notes.push(`「${title || prevEnded.标题}」已经结束，未因旧回忆重开`);
       }
@@ -224,12 +255,22 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
     const { 变化, ...fields } = ev;
     const change = 占位词(变化) ? '' : 变化;
     const evo = [...(old?.演变 ?? [])];
-    if (change && change !== evo.at(-1)?.变化) evo.push({ 时间: time, 变化: change });
+    if (change && change !== evo.at(-1)?.变化) evo.push({ 时间: time, 变化: change, ...(worldDay !== undefined ? { 世界日: worldDay } : {}) });
     const item: WorldEvent = { ...fields, id: old?.id || 签事件id(), 演变: evo };
     const rawT = 清洗24点(文本(raw.时间));
     const changed = !!change || (old ? item.阶段 !== old.阶段 || item.描述 !== old.描述 : true);
     if (old && !rawT) item.时间 = changed ? time : old.时间;
     if (old && change && rawT && old.下次判定时间 && rawT === 清洗24点(old.下次判定时间) && 已过时刻(time, rawT)) item.时间 = time;
+    if (worldDay !== undefined) {
+      item.世界日 = !old || changed ? worldDay : (old.世界日 ?? worldDay);
+      if (item.下次判定时间 && !解析日期(item.下次判定时间)) {
+        if (old && old.下次判定时间 === item.下次判定时间 && typeof old.判定世界日 === 'number') item.判定世界日 = old.判定世界日;
+        else {
+          const relDue = 提取相对天数(item.下次判定时间);
+          if (relDue != null) item.判定世界日 = worldDay + relDue;
+        }
+      }
+    }
 
     if (old) {
       used.add(old);
@@ -239,11 +280,9 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
       if (item.阶段 === '已结束' && !item.结束原因) notes.push(`「${old.标题}」已结束但缺少完整结束原因；仍按已结束入档，原因请在下一轮补全`);
       if (item.阶段 === '已结束' && old.阶段 !== '已结束') {
         if (!文本(raw.时间) || 文本(raw.时间) === old.时间) item.时间 = time;
-        if (!item.结束时间 && time) item.结束时间 = time;
       }
       if (item.阶段 === '已结束') ended.push(item); else updated.set(old, item);
     } else {
-      if (!item.开始时间) item.开始时间 = item.时间 || time;
       if (item.阶段 !== '已结束' && !change) notes.push(`新事件「${item.标题}」没有一句本次变化：只作为档案入册，别指望下一轮还能从一句话里看出它为什么发生`);
       newborn.push(item);
     }
@@ -252,12 +291,25 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
   const active = oldEvents.filter(e => !used.has(e) || updated.has(e)).map(e => updated.get(e) ?? e);
   const omitted = oldEvents.filter(e => !used.has(e)).length;
   if (omitted) notes.push(`保留${omitted}条未被带回或未参与本轮推演的旧事件；省略不代表结束`);
-  const oldDate = 解析日期(oldData.世界.时间), newDate = 解析日期(time);
   const configured = options.密度 !== undefined || options.运转 !== undefined;
   const cap = configured ? policy.进行中上限 : EVENT_LIMIT;
   const quota = configured ? (oldDate && newDate && newDate.天 > oldDate.天 ? policy.大跳新增 : policy.每轮新增) : EVENT_LIMIT;
   let admitted = 0;
   for (const ev of newborn) {
+    const dupOld = 找同题活跃事件(ev, active);
+    if (dupOld) {
+      const stepText = ev.演变.at(-1)?.变化 || ev.描述;
+      if (stepText && stepText !== dupOld.演变.at(-1)?.变化) {
+        dupOld.演变 = [...dupOld.演变, { 时间: ev.时间 || time, 变化: stepText, ...(worldDay !== undefined ? { 世界日: worldDay } : {}) }];
+      }
+      if (ev.描述) dupOld.描述 = ev.描述;
+      if (ev.时间) dupOld.时间 = ev.时间;
+      if (worldDay !== undefined) dupOld.世界日 = worldDay;
+      if ((阶段秩[ev.阶段] ?? 0) > (阶段秩[dupOld.阶段] ?? 0) && ev.阶段 !== '已结束') dupOld.阶段 = ev.阶段;
+      if (ev.外在征兆 && !dupOld.外在征兆) dupOld.外在征兆 = ev.外在征兆;
+      notes.push(`新候选「${ev.标题}」与进行中事态「${dupOld.标题}」高度重合，已自动并入原事态`);
+      continue;
+    }
     if (admitted >= quota || active.length >= cap) { notes.push(`新候选「${ev.标题}」超过本轮准入额度，未添加；旧记录完整保留`); continue; }
     active.push(ev); admitted++;
   }
@@ -331,8 +383,7 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
       if (!有键(metrics, n) && Object.keys(metrics).length >= mLayer.容量) continue;
       const old = oldData.指标 && 有键(oldData.指标, n) ? oldData.指标[n] : undefined;
       const val = 沿用条目(mLayer, r, old as any) as unknown as WorldMetric;
-      // 趋势锁：值与数值都没变才锁住旧趋势（只比 值 会让「数值变了但值文案没变」被误锁）
-      if (old && old.值 === val.值 && (old.数值 ?? '') === (val.数值 ?? '')) val.趋势 = old.趋势;
+      if (old && old.值 === val.值) val.趋势 = old.趋势;
       盖时间戳(val as unknown as Record<string, any>, old, mLayer, time);
       metrics[n] = val;
     }
@@ -354,9 +405,6 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
       成熟度: pickEnum(raw.成熟度, SEED_MATURITY, old?.成熟度 ?? '酝酿'),
       ...(stop ? { 结束原因: stop } : {}),
     };
-    // 创建于/更新于 由脚本维护：旧条目创建于沿用旧值（不采用模型伪造），新条目取本轮世界时间
-    const created = old ? (文本(old.创建于) || time) : time;
-    if (created) item.创建于 = created; else delete item.创建于;
     盖时间戳(item as unknown as Record<string, any>, old, sLayer, time);
     const idx = seeds.findIndex(e => e.标题 === n);
     if (item.成熟度 === '已发生' || item.成熟度 === '已失效') {
@@ -398,6 +446,13 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
       const item = 沿用条目(oLayer, { ...r, 名称: n }, o as any) as unknown as WorldOccasion;
       if (item.时间) item.时间 = 清洗24点(item.时间);
       if (!item.范围) delete item.范围;
+      if (worldDay !== undefined && item.时间 && !解析日期(item.时间)) {
+        if (o && o.时间 === item.时间 && typeof o.目标世界日 === 'number') item.目标世界日 = o.目标世界日;
+        else {
+          const relOcc = 提取相对天数(item.时间);
+          if (relOcc != null) item.目标世界日 = worldDay + relOcc;
+        }
+      }
       盖时间戳(item as unknown as Record<string, any>, o, oLayer, time);
       if (!o && /^(?:每天|每日|日常|天天)$/.test(item.周期)) { notes.push(`日程「${n}」周期为每天/每日例行作息，不占用公共日程槽位`); continue; }
       const idx = occasions.findIndex(e => e.名称 === n);
@@ -408,7 +463,13 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
     occasions = occasions.filter(item => {
       if (item.时间) item.时间 = 清洗24点(item.时间);
       const d = 解析日期(item.时间);
-      if (!newDate || !d) return true;
+      if (!newDate || !d) {
+        if (worldDay !== undefined && typeof item.目标世界日 === 'number' && item.目标世界日 < worldDay && 一次性周期.test(String(item.周期 ?? '').trim())) {
+          pushExp(item);
+          return false;
+        }
+        return true;
+      }
       if (一次性周期.test(String(item.周期 ?? '').trim())) { if (!已过时刻(time, item.时间)) return true; pushExp(item); return false; }
       if (d.天 >= newDate.天) return true;
       const nxt = 算下一次日程(item.时间, item.周期, newDate.天);
@@ -434,6 +495,8 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
   const cal: 世界历法 | undefined = rawCal === null ? undefined : (是世界历法(calStr) ? calStr : oldData.世界.历法);
   const era = 合并文本(有键(parsed.世界, '纪元') ? parsed.世界.纪元 : undefined, oldData.世界.纪元, '纪元');
   const 天时 = 合并文本(有键(parsed.世界, '天时') ? parsed.世界.天时 : undefined, oldData.世界.天时, '天时');
+  const activeKeys = new Set(active.map(e => e.id || e.标题));
+  const followed = (oldData.关注 ?? []).filter(k => activeKeys.has(k));
   return {
     ...oldData,
     世界: {
@@ -443,9 +506,11 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
       ...(cal ? { 历法: cal } : {}),
       ...(era ? { 纪元: era } : {}),
       ...(天时 ? { 天时 } : {}),
+      ...(worldDay !== undefined ? { 世界日: worldDay } : {}),
     },
     地区: regions, 形势: trends, 暗线: seeds, 日程: occasions, 指标: metrics, 事件: active, 已结束: ended, 组织: factions,
     小结: 文本(parsed.小结 ?? parsed.小小结), 已失效暗线: invalidSeeds, 已过期日程: expired,
+    关注: followed.length ? followed : undefined,
     ...(archivedFactions.length ? { 已解体组织: archivedFactions } : {}),
     ...(archivedTrends.length ? { 已平息形势: archivedTrends } : {}),
     维护备注: notes,

@@ -129,7 +129,7 @@ async function handleMessageReceived(message_id: number) {
       console.warn(`[烟火] 最新正文回复过短(过滤后 ${replyText.length}字 < 阈值 ${minLen}字), 疑似被截断, 已跳过本次自动推进`);
       return;
     }
-    // 更新频率（每 N 个消息楼层）由 update.ts 按"距上次快照的楼层距离"判定（O(1)，不读楼层列表）
+    // 更新频率（每 N 条可见 AI 回复）由 update.ts 读取 (上次, anchor] 小区间内的可见 assistant 条数判定（不扫全量历史）
   } catch { return; }
   await runLatest();
 }

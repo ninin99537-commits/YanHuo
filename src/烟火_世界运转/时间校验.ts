@@ -1,5 +1,5 @@
 export type 日期值 = { 年: number; 月: number; 日: number; 天: number };
-export type 世界时间约束 = { 类型: '正文绝对时间' | '正文相对跳跃' | '无正文时间'; 正文日期: 日期值 | null; 最早日期: 日期值 | null; 最晚日期: 日期值 | null; 跳跃: string | null; 提示: string; 不拦跨日?: boolean };
+export type 世界时间约束 = { 类型: '正文绝对时间' | '正文相对跳跃' | '无正文时间'; 正文日期: 日期值 | null; 最早日期: 日期值 | null; 最晚日期: 日期值 | null; 跳跃: string | null; 跳跃最少天?: number; 跳跃最多天?: number; 提示: string; 不拦跨日?: boolean };
 export type 时间跳跃 = { text: string; min: number; max: number };
 export type 时间证据 = { 文本: string; 日期: 日期值 | null; 跳跃: 时间跳跃 | null; 来源: '场景标记' | '叙述日期' | '叙述跳跃' | '未采纳'; 未采纳原因: string | null; 位置?: number };
 export type 跨日判定 = { 最少: number; 最多: number } | '首次' | null;
@@ -121,6 +121,21 @@ export function 解析日期(text: unknown): 日期值 | null {
   return era ? 解析年号或中文日期匹配(era, s) : null;
 }
 
+export function 提取相对天数(text: unknown): number | null {
+  const s = String(text ?? '').trim().replace(/([天日周月年])之后/g, '$1后');
+  if (!s) return null;
+  if (/^(?:今[天日]|本[天日]|当天|当日)$/.test(s)) return 0;
+  if (/^(?:明[天日]|次日|翌日|隔[天日]|转天)$/.test(s)) return 1;
+  const hits = 找跳跃们(s);
+  return hits.length ? hits.reduce((sum, h) => sum + h.跳跃.min, 0) : null;
+}
+
+export function 取世界日序(世界?: { 时间?: string; 世界日?: number } | null): number | null {
+  const d = 解析日期(世界?.时间)?.天;
+  if (d != null) return Math.floor(d / 一日毫秒);
+  return typeof 世界?.世界日 === 'number' && Number.isFinite(世界.世界日) ? Math.max(0, Math.floor(世界.世界日)) : null;
+}
+
 const 加天 = (d: 日期值, days: number) => { const dt = new Date(d.天); dt.setUTCDate(dt.getUTCDate() + days); return 合法日期(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate())!; };
 
 const 场景标记 = /【\s*(?:场景|当前|现在|此刻)?时间\s*】|(?:(?:场景|当前|现在|此刻)?时间|\btime)\s*[::：]/i;
@@ -162,8 +177,11 @@ function 紧跟在场景标记后(text: string, idx: number): boolean {
   return start >= 0 && /^[\s·、,，:：\-—…|｜]*$/.test(text.slice(start, idx));
 }
 
-const 排除原因 = (文: string, idx: number, ranges: Array<[number, number]>) =>
-  在引号内(ranges, idx) || 引述线索.test(文) ? '引述' : 回忆线索.test(文) ? '回忆' : 未来线索.test(文) ? '未来约定' : null;
+const 排除原因 = (文: string, 起: number, idx: number, ranges: Array<[number, number]>) => {
+  if (在引号内(ranges, idx)) return '引述';
+  const 前文 = 文.slice(0, Math.max(0, idx - 起));
+  return 引述线索.test(前文) ? '引述' : 回忆线索.test(前文) ? '回忆' : 未来线索.test(前文) ? '未来约定' : null;
+};
 const 属于独立叙述 = (文: string, 起: number, idx: number) => {
   const pre = 文.slice(0, idx - 起);
   return pre.replace(/[\s·、,，:：\-—…|｜【】]/g, '') === '' || /(?:后|过后|次日|翌日|隔日|转天|第二日|第二天|来到|已是|到了|时至|转眼|过了|又过)\s*[，,]?\s*$/.test(pre);
@@ -265,14 +283,14 @@ function 单段证据(正文: string, 基准年?: number): 时间证据[] {
     const { 起, 文 } = 所在段(text, index);
     let src: 时间证据['来源'], reason: string | null = null;
     if (紧跟在场景标记后(text, index) || (是区间终点 && prevSrc === '场景标记' && !在引号内(quotes, index))) src = '场景标记';
-    else if ((reason = 排除原因(文, index, quotes))) src = '未采纳';
+    else if ((reason = 排除原因(文, 起, index, quotes))) src = '未采纳';
     else if ((是区间终点 && prevSrc === '叙述日期') || 属于独立叙述(文, 起, index)) src = '叙述日期';
     else { src = '未采纳'; reason = '非场景位置'; }
     out.push({ 文本: 文, 日期: date, 跳跃: null, 来源: src, 未采纳原因: reason, 位置: index });
     prevSrc = src;
   }
   for (const { index, 跳跃 } of 找跳跃们(text)) {
-    const { 文 } = 所在段(text, index), reason = 排除原因(文, index, quotes);
+    const { 起, 文 } = 所在段(text, index), reason = 排除原因(文, 起, index, quotes);
     out.push({ 文本: 文, 日期: null, 跳跃, 来源: reason ? '未采纳' : '叙述跳跃', 未采纳原因: reason, 位置: index });
   }
   return out.sort((a, b) => (a.位置 ?? 0) - (b.位置 ?? 0));
@@ -301,13 +319,17 @@ export function 建立世界时间约束(reply: string | readonly string[], oldW
   let absDate: 日期值 | null = null, absSrc: 时间证据['来源'] | null = null, minDate: 日期值 | null = null, maxDate: 日期值 | null = null;
   const jumps: 时间跳跃[] = [];
   for (const seg of segs) {
-    // 段内按位置顺序处理：绝对日期重置边界，其后的跳跃接着加天推进（不再被 continue 丢掉）
+    // 段内按位置顺序处理：绝对日期重置边界，其后的跳跃接着加天推进；同段连续同义短跳（如“次日…第二天一早…”）不双倍累加
     const 有效 = seg.filter(e => e.来源 === '场景标记' || e.来源 === '叙述日期' || e.来源 === '叙述跳跃').sort((a, b) => (a.位置 ?? 0) - (b.位置 ?? 0));
-    jumps.push(...有效.filter(e => e.来源 === '叙述跳跃' && e.跳跃).map(e => e.跳跃!));
+    let lastJumpText = '';
     for (const e of 有效) {
-      if (e.来源 !== '叙述跳跃') { absDate = minDate = maxDate = e.日期!; absSrc = e.来源; continue; }
+      if (e.来源 !== '叙述跳跃') { absDate = minDate = maxDate = e.日期!; absSrc = e.来源; lastJumpText = ''; continue; }
+      if (!e.跳跃) continue;
+      if (e.跳跃.text === lastJumpText && e.跳跃.max <= 1) continue;
+      lastJumpText = e.跳跃.text;
+      jumps.push(e.跳跃);
       const bMin = minDate ?? oldDate, bMax = maxDate ?? oldDate;
-      if (e.跳跃 && bMin && bMax) { minDate = 加天(bMin, e.跳跃.min); maxDate = 加天(bMax, e.跳跃.max); }
+      if (bMin && bMax) { minDate = 加天(bMin, e.跳跃.min); maxDate = 加天(bMax, e.跳跃.max); }
     }
   }
   const jump = 合并跳跃(jumps);
@@ -324,8 +346,14 @@ export function 建立世界时间约束(reply: string | readonly string[], oldW
   }
   if (!absDate && minDate && maxDate && jump && oldDate) {
     return {
-      类型: '正文相对跳跃', 正文日期: null, 最早日期: minDate, 最晚日期: maxDate, 跳跃: jump.text,
+      类型: '正文相对跳跃', 正文日期: null, 最早日期: minDate, 最晚日期: maxDate, 跳跃: jump.text, 跳跃最少天: jump.min, 跳跃最多天: jump.max,
       提示: `正文出现“${jump.text}”，世界时间日期必须落在上轮日期之后 ${jump.min}~${jump.max} 天的范围内；不得跳到范围之外。${排除说明}`,
+    };
+  }
+  if (!absDate && !oldDate && jump) {
+    return {
+      类型: '正文相对跳跃', 正文日期: null, 最早日期: null, 最晚日期: null, 跳跃: jump.text, 跳跃最少天: jump.min, 跳跃最多天: jump.max, 不拦跨日: true,
+      提示: `正文出现“${jump.text}”（约推进 ${jump.min}~${jump.max} 天），请按当前世界观历法合理推进时间。${排除说明}`,
     };
   }
   return {
@@ -384,9 +412,15 @@ export function 保底世界时间(worldTime: string, oldWorldTime: string, cons
 export function 算跨世界日(c: 世界时间约束, oldWorldTime: string): 跨日判定 {
   if (!String(oldWorldTime ?? '').trim()) return '首次';
   const oldDate = 解析日期(oldWorldTime);
-  if (!oldDate || !c.最早日期 || !c.最晚日期) return null;
-  const min = Math.max(0, Math.round((c.最早日期.天 - oldDate.天) / 一日毫秒));
-  return { 最少: min, 最多: Math.max(min, Math.round((c.最晚日期.天 - oldDate.天) / 一日毫秒)) };
+  if (oldDate && c.最早日期 && c.最晚日期) {
+    const min = Math.max(0, Math.round((c.最早日期.天 - oldDate.天) / 一日毫秒));
+    return { 最少: min, 最多: Math.max(min, Math.round((c.最晚日期.天 - oldDate.天) / 一日毫秒)) };
+  }
+  if (typeof c.跳跃最少天 === 'number' && typeof c.跳跃最多天 === 'number') {
+    const min = Math.max(0, c.跳跃最少天);
+    return { 最少: min, 最多: Math.max(min, c.跳跃最多天) };
+  }
+  return null;
 }
 
 export function 提取时分分钟(text: unknown): number | null {

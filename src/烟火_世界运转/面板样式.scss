@@ -600,14 +600,14 @@ $ease: cubic-bezier(0.22, 1, 0.36, 1);
   }
   .yh-combo-menu {
     position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 30;
-    max-height: 220px; overflow-y: auto; padding: 4px; border-radius: $r-sm;
+    display: block; max-height: 220px; overflow-y: auto; padding: 4px; border-radius: $r-sm;
     background: var(--yh-panel); border: 1px solid var(--yh-line-strong); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
-    display: flex; flex-direction: column; gap: 2px;
   }
   .yh-combo-opt {
     display: block; width: 100%; padding: 6px 8px; border: 0; border-radius: $r-xs; background: transparent;
-    color: var(--yh-ink); font-size: $fs-xs; font-family: var(--yh-mono); text-align: left; cursor: pointer;
+    color: var(--yh-ink); font-size: $fs-xs; font-family: var(--yh-mono); line-height: $lh-snug; text-align: left; cursor: pointer;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    & + .yh-combo-opt { margin-top: 2px; }
     &:hover { background: var(--yh-hover); }
     &.is-selected { background: var(--yh-accent-soft); color: var(--yh-accent); font-weight: $fw-semibold; }
   }

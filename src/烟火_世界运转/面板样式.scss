@@ -590,6 +590,27 @@ $ease: cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .yh-empty-cta { margin-top: 8px; }
+  .yh-combo { position: relative; flex: 1; min-width: 0; .yh-input.has-toggle { padding-right: 26px; } }
+  .yh-combo-toggle {
+    position: absolute; top: 50%; right: 4px; transform: translateY(-50%);
+    display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0;
+    border: 0; border-radius: $r-xs; background: transparent; color: var(--yh-ink-dim); cursor: pointer;
+    &:hover { color: var(--yh-ink); background: var(--yh-hover); }
+    svg { transition: transform $dur $ease; &.is-open { transform: rotate(180deg); } }
+  }
+  .yh-combo-menu {
+    position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 30;
+    max-height: 220px; overflow-y: auto; padding: 4px; border-radius: $r-sm;
+    background: var(--yh-panel); border: 1px solid var(--yh-line-strong); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .yh-combo-opt {
+    display: block; width: 100%; padding: 6px 8px; border: 0; border-radius: $r-xs; background: transparent;
+    color: var(--yh-ink); font-size: $fs-xs; font-family: var(--yh-mono); text-align: left; cursor: pointer;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    &:hover { background: var(--yh-hover); }
+    &.is-selected { background: var(--yh-accent-soft); color: var(--yh-accent); font-weight: $fw-semibold; }
+  }
   .yh-event-form-new { margin-bottom: 10px; padding: 12px; @include surface(var(--yh-accent-line)); }
   .yh-icon-btn.is-confirm, .yh-world-act.is-confirm { color: var(--yh-seal); background: var(--yh-seal-soft); opacity: 1 !important; }
   .yh-feed-star.is-starred { color: var(--yh-accent); opacity: 1; }

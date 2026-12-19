@@ -118,6 +118,12 @@ const 取消订阅提示 = 订阅提示条状态(e => {
 watch(() => debugLog.value?.error, err => { if (err) 已确认日志报错.value = false; });
 function onKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape' || !panelOpen.value) return;
+  if (modelMenuOpen.value) {
+    e.preventDefault();
+    modelMenuOpen.value = false;
+    modelQueryDirty.value = false;
+    return;
+  }
   if (会话.value || newFactionDraft.value) {
     e.preventDefault();
     取消编辑();
@@ -512,6 +518,32 @@ function clearWorld() {
 
 const showKey = ref(false);
 const fetchingModels = ref(false);
+const modelInputEl = ref<HTMLInputElement | null>(null);
+const modelMenuOpen = ref(false);
+const modelQueryDirty = ref(false);
+const filteredModels = computed(() => {
+  const list = settings.value.接口.模型列表 ?? [];
+  if (!modelQueryDirty.value) return list;
+  const q = String(settings.value.接口.模型 ?? '').trim().toLowerCase();
+  if (!q) return list;
+  return list.filter(m => m.toLowerCase().includes(q));
+});
+const openModelMenu = () => {
+  if ((settings.value.接口.模型列表?.length ?? 0) > 0) {
+    modelQueryDirty.value = false;
+    modelMenuOpen.value = true;
+  }
+};
+const toggleModelMenu = () => {
+  if (modelMenuOpen.value) { modelMenuOpen.value = false; modelQueryDirty.value = false; }
+  else { openModelMenu(); modelInputEl.value?.focus(); }
+};
+const onModelInput = () => {
+  modelQueryDirty.value = true;
+  if ((settings.value.接口.模型列表?.length ?? 0) > 0) modelMenuOpen.value = true;
+};
+const onModelBlur = () => { modelMenuOpen.value = false; modelQueryDirty.value = false; };
+const pickModel = (model: string) => { settings.value.接口.模型 = model; modelMenuOpen.value = false; modelQueryDirty.value = false; };
 const testing = ref(false);
 const testResult = ref<测试连接结果 | null>(null);
 const testingDecision = ref(false);
@@ -523,7 +555,12 @@ watch(() => settings.value.接口.地址, onDirectToggle);
 
 async function onFetchModels() {
   fetchingModels.value = true;
-  try { const list = await fetchModelList(klona(settings.value.接口)); settings.value.接口.模型列表 = list; toastSuccess(`获取到 ${list.length} 个模型`); }
+  try {
+    const list = await fetchModelList(klona(settings.value.接口));
+    settings.value.接口.模型列表 = list;
+    toastSuccess(`获取到 ${list.length} 个模型`);
+    if (list.length > 0) { modelQueryDirty.value = false; modelMenuOpen.value = true; nextTick(() => modelInputEl.value?.focus()); }
+  }
   catch (e) { toastError(e instanceof Error ? e.message : String(e), '烟火·获取模型失败'); }
   finally { 同步直连状态(); fetchingModels.value = false; }
 }
@@ -725,7 +762,7 @@ const 世界档案段 = computed(() => [
 <div class="yh-preset-row"><input v-model="presetName" class="yh-input" placeholder="预设名，如 DeepSeek" @keyup.enter="操预设('save')" /><button class="yh-btn yh-btn-sm" @click="操预设('save')"><PhPlus :size="11" weight="bold" />存为预设</button></div>
 <label class="yh-field"><span class="yh-field-label">接口地址（OpenAI 兼容，末尾自动补 /v1，加 # 跳过）</span><input v-model="settings.接口.地址" type="text" class="yh-input" placeholder="https://api.example.com" /></label>
 <label class="yh-field"><span class="yh-field-label">API 密钥</span><div class="yh-key-row"><input v-model="settings.接口.密钥" :type="showKey ? 'text' : 'password'" class="yh-input" placeholder="sk-…" /><button class="yh-icon-btn" @click="showKey = !showKey"><PhEye v-if="!showKey" :size="14" weight="regular" /><PhEyeSlash v-else :size="14" weight="regular" /></button></div></label>
-<div class="yh-field"><span class="yh-field-label">模型（可手输或拉取后选择）</span><div class="yh-key-row"><input v-model="settings.接口.模型" list="yh-model-list" type="text" class="yh-input" placeholder="输入模型名或点右侧拉取" /><datalist id="yh-model-list"><option v-for="model in settings.接口.模型列表" :key="model" :value="model" /></datalist><button class="yh-btn yh-btn-sm" :disabled="fetchingModels" @click="onFetchModels">{{ fetchingModels ? '获取中…' : '获取模型列表' }}</button></div></div>
+<div class="yh-field"><span class="yh-field-label">模型（可手输或拉取后选择）</span><div class="yh-key-row"><div class="yh-combo"><input ref="modelInputEl" v-model="settings.接口.模型" type="text" class="yh-input" :class="{ 'has-toggle': settings.接口.模型列表.length > 0 }" placeholder="输入模型名或点右侧拉取" autocomplete="off" @focus="openModelMenu" @click="openModelMenu" @input="onModelInput" @blur="onModelBlur" /><button v-if="settings.接口.模型列表.length > 0" type="button" class="yh-combo-toggle" :aria-expanded="modelMenuOpen" title="展开全部模型" @mousedown.prevent="toggleModelMenu"><PhCaretDown :size="12" weight="bold" :class="{ 'is-open': modelMenuOpen }" /></button><div v-if="modelMenuOpen && filteredModels.length > 0" class="yh-combo-menu" role="listbox" @mousedown.prevent><button v-for="model in filteredModels" :key="model" type="button" class="yh-combo-opt" :class="{ 'is-selected': model === settings.接口.模型 }" role="option" :aria-selected="model === settings.接口.模型" @mousedown.prevent="pickModel(model)">{{ model }}</button></div></div><button class="yh-btn yh-btn-sm" :disabled="fetchingModels" @click="onFetchModels">{{ fetchingModels ? '获取中…' : '获取模型列表' }}</button></div></div>
 <div class="yh-field-pair">
 <label class="yh-field"><span class="yh-field-label">温度（越低越稳定）</span><input v-model.number="settings.接口.温度" type="number" min="0" max="2" step="0.1" class="yh-input" /></label>
 <label class="yh-field"><span class="yh-field-label">最大输出Token</span><input v-model.number="settings.接口.最大token" type="number" min="1" max="131072" class="yh-input" /></label>

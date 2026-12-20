@@ -59,7 +59,9 @@ export const 选注入事件 = (候选: readonly WorldEvent[], 条数: number, c
 
 function 事件文本(e: WorldEvent, 带背景: boolean, 标注 = ''): string {
   const lines: string[] = [], last = e.演变?.at(-1), ch = String(last?.变化 ?? '').trim(), t = last ? 清洗24点(String(last.时间 ?? '').trim()) : '';
-  const prog = last && ch && !String(e.描述 ?? '').trim().includes(ch) ? (t ? `最新进展（${t}）：${ch}` : `最新进展：${ch}`) : '';
+  const evTime = 清洗24点(String(e.时间 ?? '').trim());
+  const stale = Boolean(t && evTime && 已过时刻(evTime, t));
+  const prog = last && ch && !stale && !String(e.描述 ?? '').trim().includes(ch) ? (t ? `最新进展（${t}）：${ch}` : `最新进展：${ch}`) : '';
   let inserted = false;
   for (const k of 事件层.注入列 ?? []) {
     if ((!带背景 && k === '背景') || (标注 && k === '渠道')) continue;
@@ -173,7 +175,7 @@ export function 构建公开摘要(data: WorldData, settings: Settings, 选项: 
   const allFactions = Object.entries(data.组织 ?? {}).filter(([k]) => k.trim().length > 0);
   const fmtFac = ([n, f]: [string, WorldData['组织'][string]]) => {
     const rl = String(f?.负责人 ?? '').trim();
-    const extra = [rl && !是泛称人物(rl) && !是重复职衔(n, rl) ? rl : '', String(f?.覆盖范围 ?? '').trim()].filter(Boolean).join('｜');
+    const extra = [rl && !是泛称人物(rl) ? rl : '', String(f?.覆盖范围 ?? '').trim()].filter(Boolean).join('｜');
     return extra ? `- ${n}（${extra}）` : `- ${n}`;
   };
   const pubF = allFactions.filter(([, f]) => f?.公开性 !== '保密'), secF = allFactions.filter(([, f]) => f?.公开性 === '保密');
@@ -194,19 +196,13 @@ export function 构建公开摘要(data: WorldData, settings: Settings, 选项: 
 
 export interface 绿灯条目 { 角色: '组织' | '地区' | '事态' | '往事'; 键: string; 显示名: string; 关键词: string[]; 内容: string; }
 const 去重词 = (ws: readonly string[]) => Array.from(new Set(ws.filter(w => w.length >= 2 && !关键词占位词.has(w))));
-const 拆别名词 = (a?: string) => 去重词(String(a ?? '').split(/[、,，；;·・/／\r\n]+/).map(w => w.trim()));
-const 是泛称人物 = (v: string) => { const s = String(v ?? '').trim(); return !s || 关键词占位词.has(s) || (!/[·・:：]/.test(s) && 群体泛称式.test(s)); };
-function 是重复职衔(org: string, lead: string): boolean {
-  const t = lead.trim();
-  if (!t || /[·・:：]/.test(t)) return false;
-  const stem = t.replace(/(?:县令|府尹|刺史|侍郎|尚书|节度使|都督|局长|署长|会长|帮主|宗主|掌门|负责人|主管|令)$/, '');
-  return stem !== t && stem.length >= 2 && org.includes(stem);
-}
+const 拆别名词 = (a?: string) => 去重词(String(a ?? '').split(/[、,，；;\r\n]+/).map(w => w.trim()));
+const 是泛称人物 = (v: string) => { const s = String(v ?? '').trim(); return !s || 关键词占位词.has(s) || (!/[:：]/.test(s) && 群体泛称式.test(s)); };
 
 function 提取负责人关键词(lead: string): string[] {
   const out: string[] = [];
   const add = (r: string) => { const w = r.trim(); if (w.length >= 2 && !关键词占位词.has(w) && !是泛称人物(w)) out.push(w); };
-  const addT = (s: string) => { add(s); const t = s.split(/[·・:：]/).pop()?.trim() ?? ''; if (t && t !== s) add(t); };
+  const addT = (s: string) => { add(s); const t = s.split(/[:：]/).pop()?.trim() ?? ''; if (t && t !== s) add(t); };
   for (const seg of String(lead ?? '').split(/[、,，/；;]+/)) {
     const s = seg.trim();
     if (!s || 是泛称人物(s)) continue;
@@ -219,23 +215,12 @@ function 提取负责人关键词(lead: string): string[] {
 
 export function 提取组织关键词(组织名: string, 负责人 = '', 别名 = ''): string[] {
   const s = String(组织名 ?? '').trim();
-  return s ? Array.from(new Set([s, ...去重词(s.split(/[/／·・]+/).map(x => x.trim())), ...提取负责人关键词(负责人), ...拆别名词(别名)])) : [];
+  return s ? Array.from(new Set([s, ...提取负责人关键词(负责人), ...拆别名词(别名)])) : [];
 }
 
-export function 提取地区关键词(地区名: string, 全部地区名: readonly string[] = [], 别名 = ''): string[] {
+export function 提取地区关键词(地区名: string, _全部地区名: readonly string[] = [], 别名 = ''): string[] {
   const s = String(地区名 ?? '').trim();
-  if (!s) return [];
-  const split = (x: string) => 去重词(x.split(/[/／·・]+/).map(p => p.trim())), segs = split(s), words: string[] = [s];
-  if (segs.length > 1) {
-    const shared = 全部地区名.filter(n => { const o = split(String(n ?? '').trim()); return o.length > 1 && o[0] === segs[0]; }).length > 1;
-    segs.forEach((seg, i) => {
-      if (i === 0 && shared) return;
-      words.push(seg);
-      const cap = /^(?:东都|西都|南都|北都|中都|东京|西京|南京|北京|上京|中京)([\u4e00-\u9fa5]{2,})$/.exec(seg);
-      if (cap?.[1]) words.push(cap[1]);
-    });
-  }
-  return Array.from(new Set([...words, ...拆别名词(别名)]));
+  return s ? Array.from(new Set([s, ...拆别名词(别名)])) : [];
 }
 
 export function 构建绿灯条目(data: WorldData, settings: Settings, 主角所在?: string, 落选事件键?: readonly string[], 蓝灯了结键?: readonly string[]): 绿灯条目[] {
@@ -266,7 +251,7 @@ export function 构建绿灯条目(data: WorldData, settings: Settings, 主角�
       let body: string;
       if (判定.生效) { const w = 推算所闻(e, 判定.上下文!); if (!w.到达) continue; body = w.最新 ? 事件文本(e, w.关系 === '本地', 来路标注(w)) : 传闻文本(e, w); }
       else body = 事件文本(e, !loc || 属于本地(e, loc));
-      const kw = 去重词([title, ...提取负责人关键词(e.代表人物 ?? '')]);
+      const kw = 去重词([title, ...拆别名词(e.关键词), ...提取负责人关键词(e.代表人物 ?? '')]);
       out.push({ 角色: '事态', 键: 事件键(e), 显示名: title, 关键词: kw.length ? kw : [title], 内容: `[烟火 · 公开事态]\n${body}` });
     }
   }
@@ -283,7 +268,7 @@ export function 构建绿灯条目(data: WorldData, settings: Settings, 主角�
     .slice(0, 往事绿灯上限)
     .forEach(({ e }) => {
       const k = 事件键(e), title = String(e.标题 ?? '').trim();
-      const kw = 去重词([title, ...提取负责人关键词(e.代表人物 ?? '')]), tm = String(e.时间 ?? '').trim();
+      const kw = 去重词([title, ...拆别名词(e.关键词), ...提取负责人关键词(e.代表人物 ?? '')]), tm = String(e.时间 ?? '').trim();
       out.push({ 角色: '往事', 键: k, 显示名: title, 关键词: kw.length ? kw : [title], 内容: `[烟火 · 往事结局]\n已结束事态「${title}」的公开结果${tm ? `（${tm}）` : ''}：\n${e.结束原因}` });
     });
   return out;

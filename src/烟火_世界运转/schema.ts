@@ -113,7 +113,7 @@ export interface WorldEvent {
   /** @deprecated */ 参与组织?: string;
   关联形势?: string; 阶段: 事件阶段; 公开性: 事件公开性;
   /** @deprecated */ 前因?: string; /** @deprecated */ 后果?: string; /** @deprecated */ 可复发?: string; /** @deprecated */ 源暗线?: string;
-  代表人物: string; 背景: string; 外在征兆?: string; 演变: EventEvolution[];
+  代表人物: string; 背景: string; 外在征兆?: string; 关键词?: string; 演变: EventEvolution[];
   结束原因?: string; 等待条件?: string; 下次判定时间?: string; 判定?: 到期判定;
   世界日?: number; 判定世界日?: number;
 }

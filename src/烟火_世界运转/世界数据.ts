@@ -195,6 +195,20 @@ function 合并可归档层<T extends Record<string, any>, A extends { 名称: s
   return { active, archived };
 }
 
+const 含时段词 = /黎明|拂晓|清晨|晨光|晨间|晨热|早间|早起|上午|正午|中午|晌午|午间|午后|下午|斜阳|黄昏|傍晚|暮色|暮风|入夜|夜晚|夜间|深夜|午夜|子夜|夜色|月色|星夜/;
+function 时段桶(s: string): number {
+  const h = Number(/(?:^|[\s·T])(\d{1,2}):\d{2}/.exec(String(s ?? '').trim())?.[1] ?? NaN);
+  if (Number.isNaN(h) || h < 0 || h > 23) return -1;
+  return h >= 5 && h <= 7 ? 0 : h <= 11 ? 1 : h <= 13 ? 2 : h <= 17 ? 3 : h <= 19 ? 4 : 5;
+}
+function 旧天时已跨时段(oldTime: string, newTime: string, oldSky: string): boolean {
+  if (!oldSky || !含时段词.test(oldSky)) return false;
+  const od = 解析日期(oldTime)?.天, nd = 解析日期(newTime)?.天;
+  if (od != null && nd != null && od !== nd) return true;
+  const ob = 时段桶(oldTime), nb = 时段桶(newTime);
+  return ob >= 0 && nb >= 0 && ob !== nb;
+}
+
 export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间约束?: 世界时间约束, options: 维护选项 = {}): WorldData {
   if (!对象(原载荷)) throw Error('AI 返回的 JSON 顶层必须是对象');
   const parsed = 迁移旧键名(原载荷);
@@ -494,7 +508,11 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
   const calStr = rawCal === null ? '' : 文本(rawCal, '世界.历法');
   const cal: 世界历法 | undefined = rawCal === null ? undefined : (是世界历法(calStr) ? calStr : oldData.世界.历法);
   const era = 合并文本(有键(parsed.世界, '纪元') ? parsed.世界.纪元 : undefined, oldData.世界.纪元, '纪元');
-  const 天时 = 合并文本(有键(parsed.世界, '天时') ? parsed.世界.天时 : undefined, oldData.世界.天时, '天时');
+  const rawSky = 有键(parsed.世界, '天时') ? parsed.世界.天时 : undefined;
+  const oldSky = !rawSky && rawSky !== null && 旧天时已跨时段(oldData.世界.时间, time, String(oldData.世界.天时 ?? ''))
+    ? ''
+    : oldData.世界.天时;
+  const 天时 = 合并文本(rawSky, oldSky, '天时');
   const activeKeys = new Set(active.map(e => e.id || e.标题));
   const followed = (oldData.关注 ?? []).filter(k => activeKeys.has(k));
   return {

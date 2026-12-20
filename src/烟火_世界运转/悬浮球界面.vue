@@ -29,8 +29,8 @@ import type { 世界条目层, 变更返回 } from './世界数据变更';
 import { 属于本地 } from './传播';
 import { 保存事件, 切换关注事件, 建世界数据环境, 导出初始世界模板, 导入初始世界模板, 清空世界, 添加组织, 移除事件, 移除组织, 移除世界条目 } from './世界数据变更';
 import { 筛事件, 构建推进记录, 构建报错报告, 计算事件可见态, 构建打听文案, 构建编年史, 可打听事件, 见闻可见事件, 取组织关联事件 } from './面板动作';
-import { 解析名单 } from '../共用/世界书排除';
-import { 规范标签规则项, 校验标签规则 } from '../共用/楼层标签过滤';
+import { use名单草稿, 规范标签名单 } from '../共用/名单草稿';
+import { 校验标签规则 } from '../共用/楼层标签过滤';
 import { 测试决策接口, 解析决策密钥池 } from '../共用/决策接口';
 import { 层序, 取弹窗配色, 取根变量, 悬浮球直径 } from './主题';
 import { 使用面板机制 } from '../共用/面板机制';
@@ -619,14 +619,15 @@ function 操预设(op: 'save' | 'load' | 'del') {
   else { delete presets[name]; selectedPreset.value = ''; toastSuccess(`已删除接口配置预设「${name}」`); }
 }
 
-const worldbookExcludeText = computed({
-  get: () => (settings.value.运转.世界书排除 ?? []).join('\n'),
-  set: (t: string) => { settings.value.运转.世界书排除 = 解析名单(t); },
-});
-const tagListText = computed({
-  get: () => (settings.value.标签.列表 ?? []).join('\n'),
-  set: (t: string) => { settings.value.标签.列表 = 解析名单(t).map(规范标签规则项).filter(Boolean); },
-});
+const worldbookExcludeText = use名单草稿(
+  () => settings.value.运转.世界书排除,
+  v => { settings.value.运转.世界书排除 = v; },
+);
+const tagListText = use名单草稿(
+  () => settings.value.标签.列表,
+  v => { settings.value.标签.列表 = v; },
+  规范标签名单,
+);
 const tagRegexErrors = computed(() => 校验标签规则(settings.value.标签?.列表));
 
 const joinRecord = () => 构建推进记录(debugLog.value, fmtTimestamp);

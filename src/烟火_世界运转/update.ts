@@ -4,7 +4,7 @@ import { buildTickMessages } from './prompts';
 import { getFreshSettings, getSettings } from './settings';
 import { useDebugStore, useDiffStore, useStateStore, useUpdatingStore } from './state';
 import { 世界状态存档, 绑定楼层, 归属仍有效, 诊断归属失效, 最近读取失败, type 楼层归属 } from './保存世界状态';
-import { getActiveWorldbookBundle } from './worldbook-read';
+import { getActiveWorldbookBundle, 列出未激活绿灯候选, 求值补充绿灯条目, type 未激活绿灯候选 } from './worldbook-read';
 import { useHost } from './host';
 import { syncWorldbookEntry } from './inject';
 import { toastError, toastInfo, toastSuccess, toastWarning, 设提示条模式 } from './toast';
@@ -20,7 +20,7 @@ import { 版本标签 } from './版本';
 import { 判定给模型, 掷到期判定, 收尾到期判定 } from './到期判定';
 import { 维护节奏 } from './节奏';
 import { 格式化彼方公域切片, 读取彼方公域切片 } from './彼方联动';
-import { 决策已配置, 执行前置决策, 执行后置决策, 应用后置决策, type 前置决策 } from './决策';
+import { 决策已配置, 执行前置决策, 执行后置决策, 应用后置决策, 筛选首次建档绿灯, type 前置决策 } from './决策';
 import type { WorldData } from './schema';
 
 export function 收集世界实体扫描词(data: WorldData): string {
@@ -34,7 +34,30 @@ export function 收集世界实体扫描词(data: WorldData): string {
 }
 
 export interface 推进结果 { 状态: '已提交' | '待同步' | '跳过' | '取消' | '失败'; 说明: string; }
+export interface 推进选项 { 指定补扫绿灯?: ReadonlyArray<{ 书名: string; entry: any }>; }
 let isUpdating = false;
+
+/** 供空档手动挑条面板使用：复用最新楼层扫描文本列出未激活绿灯候选 */
+export async function 预览首次建档绿灯候选(): Promise<未激活绿灯候选[]> {
+  const settings = klona(getFreshSettings());
+  const host = useHost();
+  const saved = 世界状态存档.读取();
+  const clearFloor = saved.清空截止 ?? (saved.清空层 > 0 ? saved.清空层 : null);
+  const tail = 读取尾部可见AI(host, host.chat.lastMessageId(), 1, clearFloor);
+  const anchor = tail.at(-1)?.message_id;
+  let scanText = '';
+  if (anchor != null) {
+    const inp = 收集推进输入(读取输入窗口(anchor, settings.运转.读取最近回复数, saved.处理到楼层, false), {
+      anchorFloor: anchor, recentCount: settings.运转.读取最近回复数,
+      processedFloor: saved.处理到楼层, clearFloor, initialized: false, filter: createTextFilter(settings.标签),
+    });
+    scanText = inp.scanText;
+  }
+  const books = scanText
+    ? await getActiveWorldbookBundle(scanText, { excludeNames: settings.运转.世界书排除, includeGlobal: false })
+    : null;
+  return 列出未激活绿灯候选({ scanText, excludeNames: settings.运转.世界书排除, 已激活: books?.entries ?? [], 蓝灯文本: books?.facts ?? '' });
+}
 let generation = 0;
 let activeAnchor: number | null = null;
 
@@ -112,7 +135,7 @@ export function 同日可节流跳过(
 
 const 失效错误 = (msg: string) => { const e = Error(msg); e.name = '失效推进'; return e; };
 
-export async function updateWorld(force = false): Promise<推进结果> {
+export async function updateWorld(force = false, options?: 推进选项): Promise<推进结果> {
   if (isUpdating) return { 状态: '跳过', 说明: '上一次推进尚未结束' };
   isUpdating = true;
   const run = ++generation;
@@ -227,6 +250,50 @@ export async function updateWorld(force = false): Promise<推进结果> {
       extraFactsScanText: 收集世界实体扫描词(data), signal,
     }) : null;
     check();
+    let 补扫备注 = '';
+    let 补扫正文 = '';
+    if (crossed === '首次' && settings.运转.读取世界书 && books) {
+      let 待补扫: ReadonlyArray<{ 书名: string; entry: any }> = [];
+      if (options?.指定补扫绿灯 !== undefined) {
+        待补扫 = options.指定补扫绿灯;
+        补扫备注 = 待补扫.length
+          ? `首次建档手动补扫 ${待补扫.length} 条绿灯设定`
+          : '首次建档手动勾选 0 条额外绿灯，仅用原激活条目建档';
+      } else if (settings.运转.首次建档补扫绿灯 !== false) {
+        const 候选 = await 列出未激活绿灯候选({
+          scanText: input.scanText, excludeNames: settings.运转.世界书排除,
+          已激活: books.entries, 蓝灯文本: books.facts,
+        });
+        check();
+        if (候选.length > 0) {
+          stage = '首次绿灯筛选';
+          updating.message = `筛选世界书绿灯设定（${候选.length} 条候选）…`;
+          const 筛选 = await 筛选首次建档绿灯(settings, 候选, {
+            正文: input.reply, 时间提示: timeConstraint.提示, 蓝灯字数: books.facts.length,
+          }, signal);
+          check();
+          待补扫 = 筛选.选中;
+          补扫备注 = 筛选.说明;
+        }
+      }
+      if (待补扫.length > 0) {
+        const 补 = await 求值补充绿灯条目(待补扫, input.scanText);
+        check();
+        if (补.warnings.length) books.warnings.push(...补.warnings);
+        if (补.entries.length) {
+          books.entries.push(...补.entries);
+          补扫正文 = 补.text;
+          if (options?.指定补扫绿灯 !== undefined) {
+            补扫备注 = `首次建档手动补扫 ${补.entries.length} 条绿灯设定（${补.entries.map(e => e.条目名).join('、')}，共 ${补.text.length} 字）`;
+          } else {
+            补扫备注 += `，共补入 ${补.text.length} 字`;
+          }
+        }
+      }
+    }
+    const 完整世界书设定 = 补扫正文
+      ? `${books?.facts ? `${books.facts}\n\n` : ''}【首次建档补扫设定（以下未激活绿灯仅用于补全宏观格局；涉未公开黑幕或隐秘身份请标“保密”或暂不入档）】\n${补扫正文}`
+      : (books?.facts ?? '');
     const 彼方切片 = settings.运转.联动彼方 !== false ? 读取彼方公域切片(host, anchor, data.世界.主角所在) : null;
     const 彼方人物动向 = 彼方切片 ? 格式化彼方公域切片(彼方切片) : '';
     let workEvents = 选工作事件(data, settings, [input.context, input.reply].join('\n'), new Set(本轮判定.keys())).map(e => e.id || e.标题);
@@ -251,7 +318,7 @@ export async function updateWorld(force = false): Promise<推进结果> {
     const messages = buildTickMessages({
       world: data, reply: input.reply, replyCount: input.recent.length, context: input.context,
       timeJump: timeConstraint.跳跃, 时间约束: timeConstraint.提示, 跨日: crossed,
-      worldbook: books?.facts ?? '', memory: books?.memory ?? '', recallContext: JSON.stringify(input.recall),
+      worldbook: 完整世界书设定, memory: books?.memory ?? '', recallContext: JSON.stringify(input.recall),
       工作事件: workEvents, 运转: settings.运转,
       playerName: host.persona.name(), playerDesc: host.persona.description(),
       预填充: settings.运转.预填充, 世界形势: settings.运转.世界形势,
@@ -260,7 +327,7 @@ export async function updateWorld(force = false): Promise<推进结果> {
       语义信号: 前置?.提示文本 ?? '',
     });
     const notes = [
-      ...input.warnings, ...(books?.warnings ?? []), '世界书记忆按完整聊天原文独立重扫，未核实与主请求同批',
+      ...input.warnings, ...(books?.warnings ?? []), ...(补扫备注 ? [补扫备注] : []), '世界书记忆按完整聊天原文独立重扫，未核实与主请求同批',
       ...(彼方切片 ? [`已联动彼方幕后人物（${彼方切片.条目.length} 人，截至 #${彼方切片.楼层} 楼；仅公域与暗中打算字段）`] : []),
       ...[...本轮判定].map(([k, j]) => `到期判定：${data.事件.find(e => (e.id || e.标题) === k)?.标题 ?? k} → ${j.结果}`),
       ...(前置?.提示文本 ? ['语义信号：' + 前置.提示文本.replace(/\n/g, '；')] : []),
@@ -301,7 +368,7 @@ export async function updateWorld(force = false): Promise<推进结果> {
       try {
         const 后置 = await 执行后置决策(settings, {
           旧数据: data, 新数据: result.parsed, 前置, 正文: input.reply,
-          世界书: books?.facts ? books.facts.slice(0, 6000) : '',
+          世界书: 完整世界书设定 ? 完整世界书设定.slice(0, 6000) : '',
           彼方人物动向,
         }, signal);
         if (后置) {

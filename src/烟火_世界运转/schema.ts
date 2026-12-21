@@ -73,6 +73,7 @@ export const SettingsSchema = z.object({
     公开摘要条数: 选整(0, 30),
     摘要目标字符: 选整(500, 200000),
     读取世界书: bool(true),
+    首次建档补扫绿灯: bool(true),
     读取全局世界书: bool(false),
     世界书排除: z.array(z.string()).default([]),
     预填充: bool(false),

@@ -20,7 +20,8 @@ import { getSettings, useSettingsStore } from './settings';
 import { UI_KEY, useConsoleStore, useDebugStore, useDiffStore, useStateStore, useUpdatingStore } from './state';
 import { useHost } from './host';
 import { clearQueuedToasts, setToastAnchor, setToastColors, setToastSuppressed, 提示条模式列表, 设提示条模式, 设面板内展示, 订阅提示条状态, toastError, toastInfo, toastSuccess, toastWarning } from './toast';
-import { updateWorld } from './update';
+import { updateWorld, 预览首次建档绿灯候选 } from './update';
+import type { 未激活绿灯候选 } from './worldbook-read';
 import { 有世界数据 } from './世界数据';
 import { 事件枚举, 取层, 表单定义 } from './世界字段表';
 import type { 任意编辑会话, 事件编辑会话, 组织编辑会话, 条目编辑会话, 概述编辑会话 } from './世界编辑会话';
@@ -128,6 +129,11 @@ function onKeydown(e: KeyboardEvent) {
   if (mergePlan.value) {
     e.preventDefault();
     mergePlan.value = null;
+    return;
+  }
+  if (greenPicker.value) {
+    e.preventDefault();
+    greenPicker.value = null;
     return;
   }
   if (会话.value || newFactionDraft.value) {
@@ -522,6 +528,28 @@ function confirmFactionMerge() {
 }
 
 const tickNow = async () => { await updateWorld(true); };
+const loadingGreenPicker = ref(false);
+const greenPicker = ref<Array<未激活绿灯候选 & { 选中: boolean }> | null>(null);
+const selectedGreens = computed(() => (greenPicker.value ?? []).filter(i => i.选中));
+const selectedGreenChars = computed(() => selectedGreens.value.reduce((n, i) => n + i.字数, 0));
+async function openGreenPicker() {
+  if (loadingGreenPicker.value || updatingActive.value) return;
+  loadingGreenPicker.value = true;
+  try {
+    const list = await 预览首次建档绿灯候选();
+    if (!list.length) { toastInfo('当前世界书没有额外的未激活绿灯条目，可直接初始化'); return; }
+    greenPicker.value = list.map(item => ({ ...item, 选中: item.蓝灯提及 }));
+  } catch (e) {
+    toastError(e instanceof Error ? e.message : String(e), '烟火·读取世界书绿灯失败');
+  } finally { loadingGreenPicker.value = false; }
+}
+const setAllGreens = (v: boolean) => { greenPicker.value?.forEach(i => { i.选中 = v; }); };
+async function confirmGreenInit() {
+  if (!greenPicker.value) return;
+  const picked = selectedGreens.value.map(({ 书名, entry }) => ({ 书名, entry }));
+  greenPicker.value = null;
+  await updateWorld(true, { 指定补扫绿灯: picked });
+}
 const confirmUndo = ref(false);
 let undoTimer: ReturnType<typeof setTimeout> | null = null;
 function undoLastRound() {
@@ -903,6 +931,7 @@ const 世界档案段 = computed(() => [
 <h3 class="yh-col-title">世界书与标签</h3>
 <div class="yh-toggles">
 <label class="yh-toggle"><input v-model="settings.运转.读取世界书" type="checkbox" /><span class="yh-toggle-track"></span><span class="yh-toggle-text">给世界引擎注入世界书<em>按当前聊天上下文独立重扫并激活世界书条目</em></span></label>
+<label class="yh-toggle"><input v-model="settings.运转.首次建档补扫绿灯" type="checkbox" /><span class="yh-toggle-track"></span><span class="yh-toggle-text">首次建档自动补扫绿灯<em>首次建档时先筛出未激活的地区/组织/世界观绿灯条目再建档（已配决策模型时优先走决策模型）</em></span></label>
 <label class="yh-toggle"><input v-model="settings.运转.读取全局世界书" type="checkbox" /><span class="yh-toggle-track"></span><span class="yh-toggle-text">包含全局世界书<em>默认只读角色卡与聊天绑定的世界书</em></span></label>
 </div>
 <label class="yh-field"><span class="yh-field-label">世界书排除条目（每行一条）</span><textarea v-model="worldbookExcludeText" class="yh-input yh-textarea" rows="3" placeholder="标题里含这些字就排除，如&#10;[mvu_update]"></textarea></label>
@@ -931,7 +960,12 @@ const 世界档案段 = computed(() => [
 <div v-if="!hasWorld" class="yh-now-empty">
 <p>{{ !settings.接口.地址 || !settings.接口.模型 ? '尚未配置独立接口——配好接口后即可自动运转，或随时点下方「推进」建档。' : '世界尚无档案——可直接根据当前开场白或正文一键初始化世界，或在下一条 AI 回复后自动建立。' }}</p>
 <button v-if="!settings.接口.地址 || !settings.接口.模型" class="yh-btn yh-btn-primary yh-btn-sm yh-empty-cta" @click="开子页('settings')"><PhGear :size="12" weight="regular" />前往配置接口</button>
-<button v-else class="yh-btn yh-btn-primary yh-btn-sm yh-empty-cta" :disabled="updatingActive" @click="tickNow"><PhLightning :size="12" weight="fill" />从开场白/正文初始化世界</button>
+<div v-else class="yh-empty-actions"><button class="yh-btn yh-btn-primary yh-btn-sm" :disabled="updatingActive" @click="tickNow"><PhLightning :size="12" weight="fill" />从开场白/正文初始化世界</button><button v-if="settings.运转.读取世界书" class="yh-btn yh-btn-sm" :disabled="updatingActive || loadingGreenPicker" title="手动勾选要一并读入的未激活绿灯设定后再建档" @click="openGreenPicker">{{ loadingGreenPicker ? '读取中…' : '挑世界书建档' }}</button></div>
+<div v-if="greenPicker" class="yh-merge-box yh-empty-cta">
+<div class="yh-merge-head"><strong>勾选要补扫的未激活绿灯（已选 {{ selectedGreens.length }}/{{ greenPicker.length }} 条，约 {{ selectedGreenChars }} 字）</strong><p class="yh-merge-summary">仅列角色书/聊天书中启用且符合当前时期条件的绿灯，不改动世界书开关</p></div>
+<ul class="yh-merge-list"><li v-for="item in greenPicker" :key="item.id" class="yh-merge-item" :class="{ 'is-unchecked': !item.选中 }"><label class="yh-merge-check"><input v-model="item.选中" type="checkbox" /><span class="yh-merge-flow"><strong>{{ item.条目名 }}</strong><span class="yh-badge yh-badge-plain">{{ item.字数 }}字</span><span v-if="item.蓝灯提及" class="yh-badge yh-badge-add">蓝灯提及</span></span></label><p v-if="item.预览" class="yh-merge-reason">{{ item.预览 }}</p></li></ul>
+<div class="yh-edit-actions"><button class="yh-btn yh-btn-primary yh-btn-sm" :disabled="updatingActive" @click="confirmGreenInit"><PhCheck :size="12" weight="bold" />按所选建档（{{ selectedGreens.length }} 条）</button><button class="yh-btn yh-btn-sm" @click="setAllGreens(true)">全选</button><button class="yh-btn yh-btn-sm" @click="setAllGreens(false)">清空</button><button class="yh-btn yh-btn-sm" @click="greenPicker = null">取消</button></div>
+</div>
 </div>
 <div v-if="本轮变动项.length > 0" class="yh-round-diff"><span class="yh-round-diff-label">本轮变动</span><button v-for="项 in 本轮变动项" :key="项.标签" type="button" class="yh-region-chip" @click="跳到(项.分区)">{{ 项.标签 }}</button></div>
 </div>

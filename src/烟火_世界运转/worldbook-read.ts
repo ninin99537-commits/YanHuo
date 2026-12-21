@@ -1,6 +1,7 @@
 import { useHost } from './host';
 import { 取EJS模板环境, 组装求值上下文, 收集表格名, 求值条目文本, 条目求值失败, type 求值环境 } from '../共用/条目求值';
 import { 命中排除, 条目标签, 排除说明, 是别的插件条目 } from '../共用/世界书排除';
+import { 关键词命中, 含正则键, 提取主键, 提取次级键, 次级键通过, 解析正则字面量 } from '../共用/世界书匹配';
 
 const SELF_EXCLUDE_MARKS = [
   '【烟火】世界动向', '[烟火 · 世界动向]', '【烟火】组织·', '【烟火】地区·', '【烟火】事态·', '【烟火】往事·',
@@ -23,22 +24,32 @@ async function 等或取消(ms: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) throw 取消错误();
 }
 
-const 关键词命中 = (text: string, k: unknown) => {
-  if (k instanceof RegExp) { try { return k.test(text); } catch { return false; } }
-  const w = String(k ?? '').trim();
-  return !!w && text.toLowerCase().includes(w.toLowerCase());
-};
-const 提取关键词列表 = (e: any): unknown[] => {
-  const out: unknown[] = [];
-  const push = (v: unknown) => { if (v == null) return; if (Array.isArray(v)) v.forEach(push); else out.push(v); };
-  push(e?.strategy?.keys); push(e?.key);
-  return out;
-};
+async function 取书条目(name: string, cache: Map<string, any[] | null>): Promise<any[]> {
+  if (cache.has(name)) return cache.get(name) ?? [];
+  try { const list = (await useHost().worldbook.entries(name)) || []; cache.set(name, list); return list; }
+  catch { cache.set(name, null); return []; }
+}
 
-async function 内置激活(name: string, scanText: string, cache: Map<string, any[] | null>): Promise<any[]> {
-  let entries = cache.has(name) ? cache.get(name) ?? null : null;
-  if (!cache.has(name)) { entries = (await useHost().worldbook.entries(name)) || []; cache.set(name, entries); }
-  return (entries ?? []).filter(e => e && e.disable !== true && e.enabled !== false && e.content && e.strategy?.type !== 'vectorized' && (e.strategy?.type === 'constant' || e.constant === true || 提取关键词列表(e).some(k => 关键词命中(scanText, k))));
+async function 内置激活(name: string, scanText: string, cache: Map<string, any[] | null>, secText = scanText): Promise<any[]> {
+  const entries = await 取书条目(name, cache);
+  return entries.filter(e => {
+    if (!e || e.disable === true || e.enabled === false || !e.content || e.strategy?.type === 'vectorized') return false;
+    if (e.strategy?.type === 'constant' || e.constant === true) return true;
+    return 提取主键(e).some(k => 关键词命中(scanText, k)) && 次级键通过(e, secText);
+  });
+}
+
+async function 补扫正则条目(name: string, scanText: string, extraScan: string, cache: Map<string, any[] | null>): Promise<{ 主命中: any[]; 附命中: any[] }> {
+  const entries = await 取书条目(name, cache);
+  const 主命中: any[] = [], 附命中: any[] = [];
+  for (const e of entries) {
+    if (!e || e.disable === true || e.enabled === false || !e.content || e.strategy?.type === 'vectorized' || e.strategy?.type === 'constant' || e.constant === true) continue;
+    if (!含正则键(e) || !次级键通过(e, scanText)) continue;
+    const keys = 提取主键(e);
+    if (keys.some(k => 关键词命中(scanText, k))) 主命中.push(e);
+    else if (extraScan && keys.some(k => 关键词命中(extraScan, k))) 附命中.push(e);
+  }
+  return { 主命中, 附命中 };
 }
 
 const 烟火求值环境 = (opt: { 严格模式: boolean; 禁用缓存: boolean; 记初始化失败?: (r: string) => void }): 求值环境 => ({
@@ -139,23 +150,30 @@ export async function getActiveWorldbookBundle(scanText: string, options: Worldb
     warnings.push(`模板环境不可用${why}：已改用内置激活兜底（蓝灯常驻 + 绿灯关键词，含 EJS 模板的条目在严格模式下将跳过）`);
   }
 
-  const 扫描书: string[] = [], activatedAll: { 书名: string; entry: any; 仅设定?: boolean }[] = [], bookCache = new Map<string, any[] | null>();
+  const 扫描书: string[] = [], activatedAll: { 书名: string; entry: any; 仅设定?: boolean; 静默去重?: boolean }[] = [], bookCache = new Map<string, any[] | null>();
   const scanLower = String(scanText ?? '').toLowerCase();
   const extraScan = String(options.extraFactsScanText ?? '').split(/\s+/).map(w => w.trim()).filter(w => w.length >= 2 && !scanLower.includes(w.toLowerCase())).join(' ');
-  const runAct = (name: string, text: string) => hasHostAct ? ((env.getWorldInfoActivatedData(name, text) as Promise<any[]>) || Promise.resolve([])) : 内置激活(name, text, bookCache);
-  const collect = (name: string, list: any[], factsOnly: boolean) => {
+  const runAct = (name: string, text: string, secText = scanText) => hasHostAct ? ((env.getWorldInfoActivatedData(name, text) as Promise<any[]>) || Promise.resolve([])) : 内置激活(name, text, bookCache, secText);
+  const collect = (name: string, list: any[], factsOnly: boolean, silentDup = factsOnly) => {
     for (const entry of list) {
       if (!entry || entry.disable || entry.enabled === false || !entry.content || (factsOnly && 取AM关键词(entry).length > 0)) continue;
       if (isExcluded(entry)) { if (!factsOnly) { exclLabels.push(条目标签(entry)); 取AM关键词(entry).forEach(r => exclAM.add(r)); } continue; }
-      activatedAll.push(factsOnly ? { 书名: name, entry, 仅设定: true } : { 书名: name, entry });
+      activatedAll.push({ 书名: name, entry, ...(factsOnly ? { 仅设定: true } : {}), ...(silentDup ? { 静默去重: true } : {}) });
     }
   };
   for (const name of names) {
     if (扫描书.includes(name)) continue;
     扫描书.push(name);
-    try { collect(name, (await runAct(name, scanText)) || [], false); }
+    try { collect(name, (await runAct(name, scanText, scanText)) || [], false); }
     catch (e) { warnings.push(`「${name}」的激活查询失败(${e instanceof Error ? e.message : String(e)}): 这本世界书本轮没有参与`); continue; }
-    if (extraScan) try { collect(name, (await runAct(name, extraScan)) || [], true); } catch { /* ignore */ }
+    if (extraScan) try { collect(name, (await runAct(name, extraScan, scanText)) || [], true); } catch { /* ignore */ }
+    if (hasHostAct && 严格) {
+      try {
+        const reg = await 补扫正则条目(name, scanText, extraScan, bookCache);
+        if (reg.主命中.length) collect(name, reg.主命中, false, true);
+        if (reg.附命中.length) collect(name, reg.附命中, true, true);
+      } catch { /* ignore */ }
+    }
   }
   if (exclLabels.length) console.info(`[烟火] ${排除说明(exclLabels)}`);
 
@@ -163,7 +181,7 @@ export async function getActiveWorldbookBundle(scanText: string, options: Worldb
   for (const item of activatedAll) {
     const AM = 取AM关键词(item.entry), uid = typeof item.entry?.uid === 'number' ? String(item.entry.uid) : '-';
     const key = [item.书名, uid, [...AM].sort().join(','), String(item.entry?.content ?? '')].join('\u0000');
-    if (seenKey.has(key)) { if (!item.仅设定) warnings.push(`重复来源已合并:「${item.书名}」里的同一条目(uid ${uid === '-' ? '未确认' : uid})被重复返回`); continue; }
+    if (seenKey.has(key)) { if (!item.静默去重) warnings.push(`重复来源已合并:「${item.书名}」里的同一条目(uid ${uid === '-' ? '未确认' : uid})被重复返回`); continue; }
     seenKey.add(key); deduped.push({ ...item, AM });
   }
 
@@ -207,4 +225,82 @@ export async function getActiveWorldbookBundle(scanText: string, options: Worldb
 
 export async function getActiveWorldbookText(scanText: string, options: WorldbookReadOptions = {}): Promise<string> {
   return (await getActiveWorldbookBundle(scanText, { ...options, 严格: false, 禁用缓存: false })).entries.map(e => e.text).join('\n\n');
+}
+
+export interface 未激活绿灯候选 {
+  id: string; 书名: string; uid: number | null; 条目名: string; 关键词: string[];
+  字数: number; 预览: string; 蓝灯提及: boolean; entry: any;
+}
+
+function 提首句预览(content: string): string {
+  const line = String(content ?? '').replace(/\r/g, '').split('\n').map(l => l.trim()).find(l => l && !l.startsWith('<%') && !l.startsWith('<!--') && !l.startsWith('<if')) ?? '';
+  if (!line) return '';
+  const clean = line.replace(/^#+\s*/, '').replace(/^[-*>\s]+/, '').trim();
+  const sent = clean.match(/^.{1,72}?[。！？!?]/)?.[0];
+  return sent || (clean.length <= 68 ? clean : `${clean.slice(0, 68)}…`);
+}
+
+/** 收集角色书/聊天书中启用、未激活、过机械过滤（含次级键时代校验）的绿灯设定候选 */
+export async function 列出未激活绿灯候选(options: {
+  scanText: string; excludeNames?: string[]; 已激活?: readonly 世界书条目来源[]; 蓝灯文本?: string;
+}): Promise<未激活绿灯候选[]> {
+  const names = 收集书名(false);
+  if (!names.length) return [];
+  const excludes = [...(options.excludeNames ?? []), ...SELF_EXCLUDE_MARKS].map(s => String(s).trim()).filter(Boolean);
+  const isExcluded = (entry: any) => Boolean(entry && (entry.extra?.yanhuo === true || 是别的插件条目(entry, '烟火') || 命中排除(entry, excludes)));
+  const activeUids = new Set((options.已激活 ?? []).filter(e => e.uid != null).map(e => `${e.书名}\0${e.uid}`));
+  const activeNames = new Set((options.已激活 ?? []).filter(e => e.uid == null).map(e => `${e.书名}\0${e.条目名}`));
+  const scanText = String(options.scanText ?? '');
+  const blueLower = String(options.蓝灯文本 ?? '').toLowerCase();
+  const out: 未激活绿灯候选[] = [];
+  let seq = 0;
+
+  for (const name of names) {
+    let entries: any[];
+    try { entries = (await useHost().worldbook.entries(name)) || []; } catch { continue; }
+    for (const e of entries) {
+      if (!e || e.disable === true || e.enabled === false || !String(e.content ?? '').trim()) continue;
+      const type = e.strategy?.type;
+      if (type === 'constant' || type === 'vectorized' || e.constant === true) continue;
+      if (取AM关键词(e).length > 0 || isExcluded(e)) continue;
+      const uid = typeof e.uid === 'number' && Number.isFinite(e.uid) ? e.uid : null;
+      const 条目名 = 取条目标签(e);
+      if (uid != null ? activeUids.has(`${name}\0${uid}`) : activeNames.has(`${name}\0${条目名}`)) continue;
+      if (scanText.trim() && 提取次级键(e).keys.length > 0 && !次级键通过(e, scanText)) continue;
+      const plainKeys = 提取主键(e).filter((k): k is string => typeof k === 'string' && !解析正则字面量(k.trim())).map(k => k.trim()).filter(Boolean);
+      const 蓝灯提及 = Boolean(blueLower && plainKeys.some(k => k.length >= 2 && blueLower.includes(k.toLowerCase())));
+      out.push({
+        id: `${name}::${uid ?? `i${++seq}`}`, 书名: name, uid, 条目名, 关键词: plainKeys.slice(0, 6),
+        字数: String(e.content).length, 预览: 提首句预览(e.content), 蓝灯提及, entry: e,
+      });
+    }
+  }
+  return out.sort((a, b) => Number(b.蓝灯提及) - Number(a.蓝灯提及));
+}
+
+/** 对首次建档补扫选中的绿灯条目执行统一求值（求值失败单条跳过、不阻断建档） */
+export async function 求值补充绿灯条目(
+  picked: ReadonlyArray<{ 书名: string; entry: any }>,
+  scanText: string,
+  options: { 严格?: boolean; 禁用缓存?: boolean } = {},
+): Promise<{ entries: 世界书条目来源[]; text: string; warnings: string[] }> {
+  if (!picked.length) return { entries: [], text: '', warnings: [] };
+  const 严格 = options.严格 !== false, 禁用缓存 = options.禁用缓存 !== false;
+  const evalEnv = 烟火求值环境({ 严格模式: 严格, 禁用缓存 });
+  const env = await 取EJS模板环境(evalEnv);
+  const actEnv = env && typeof (env as any).evalTemplate === 'function' ? env : env;
+  const ctx = await 组装求值上下文(scanText, 收集表格名(picked.map(i => String(i.entry?.content ?? '')), 严格), evalEnv);
+  const entries: 世界书条目来源[] = [], warnings: string[] = [];
+  for (const { 书名, entry } of picked) {
+    if (!entry?.content) continue;
+    const label = 取条目标签(entry);
+    const uid = typeof entry.uid === 'number' && Number.isFinite(entry.uid) ? entry.uid : null;
+    try {
+      const text = await 求值条目文本(entry.content, ctx, String(entry.content).includes('<%') ? actEnv : null, label);
+      if (text.trim()) entries.push({ 书名, uid, AM关键词: [], 分类: '设定', 条目名: label, text });
+    } catch (e) {
+      warnings.push(`首次补扫条目「${label}」求值未通过，已跳过：${e instanceof 条目求值失败 ? e.message : (e instanceof Error ? e.message : String(e))}`);
+    }
+  }
+  return { entries, text: entries.map(e => e.text).join('\n\n'), warnings };
 }

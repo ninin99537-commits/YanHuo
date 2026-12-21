@@ -1,6 +1,8 @@
 import { klona } from 'klona';
 import type { Settings, WorldData, WorldEvent, WorldSeed } from './schema';
+import { chatCompletion } from './api';
 import { 调用决策接口, type 决策答案项 } from '../共用/决策接口';
+import type { 未激活绿灯候选 } from './worldbook-read';
 import { 事件内容签名 } from './到期判定';
 import { 重写事件引用 } from './世界数据';
 
@@ -814,4 +816,142 @@ export function 应用后置决策(
     }
   }
   return { 数据, 备注, 修改 };
+}
+
+export interface 首次绿灯筛选结果 {
+  选中: 未激活绿灯候选[];
+  方式: '决策模型' | '主模型' | '跳过' | '降级';
+  说明: string;
+}
+
+const 首次绿灯条数上限 = 15;
+const 首次绿灯决策上限 = 60;
+const 首次绿灯目录上限 = 120;
+
+export function 按预算整条装入(排序候选: readonly 未激活绿灯候选[], 蓝灯字数 = 0): 未激活绿灯候选[] {
+  const 预算 = Math.min(20000, Math.max(8000, 30000 - Math.max(0, 蓝灯字数)));
+  const 选中: 未激活绿灯候选[] = [];
+  let 累计 = 0;
+  for (const item of 排序候选) {
+    if (选中.length >= 首次绿灯条数上限) break;
+    if ((选中.length === 0 && item.字数 <= 30000) || 累计 + item.字数 <= 预算) {
+      选中.push(item);
+      累计 += item.字数;
+    }
+  }
+  return 选中;
+}
+
+const 格式化绿灯目录行 = (c: 未激活绿灯候选, idx: number) =>
+  `#${idx}｜${c.条目名}｜${c.字数}字${c.蓝灯提及 ? '｜蓝灯提及' : ''}${c.关键词.length ? `｜词：${c.关键词.join('、')}` : ''}${c.预览 ? `｜${c.预览}` : ''}`;
+
+function 解析主模型序号(raw: string, max: number): number[] {
+  const cleaned = String(raw ?? '').replace(/```[\w-]*\s*|\s*```/g, '').trim();
+  const match = cleaned.match(/\[[\s\S]*?\]/);
+  const nums: number[] = [];
+  if (match) {
+    try {
+      const arr = JSON.parse(match[0]);
+      if (Array.isArray(arr)) {
+        for (const v of arr) {
+          const n = typeof v === 'number' ? v : Number(String(v).replace(/^#/, ''));
+          if (Number.isInteger(n) && n >= 0 && n < max && !nums.includes(n)) nums.push(n);
+        }
+        return nums;
+      }
+    } catch { /* fallback */ }
+  }
+  for (const m of cleaned.matchAll(/\b(\d+)\b/g)) {
+    const n = Number(m[1]);
+    if (Number.isInteger(n) && n >= 0 && n < max && !nums.includes(n)) nums.push(n);
+  }
+  return nums;
+}
+
+/** 首次建档补扫未激活绿灯：有决策模型优先并发分批筛条，否则主模型轻量挑目录；全程失败静默降级 */
+export async function 筛选首次建档绿灯(
+  settings: Settings,
+  候选们: readonly 未激活绿灯候选[],
+  上下文: { 正文: string; 时间提示: string; 蓝灯字数: number },
+  signal?: AbortSignal,
+): Promise<首次绿灯筛选结果> {
+  if (!候选们.length) return { 选中: [], 方式: '跳过', 说明: '无未激活绿灯候选' };
+  const 正文摘要 = String(上下文.正文 ?? '').trim().slice(0, 600);
+  const 时间行 = 文本(上下文.时间提示) || '(见正文)';
+
+  if (决策已配置(settings) && 候选们.length <= 首次绿灯决策上限) {
+    try {
+      const 批次们: Array<Array<{ item: 未激活绿灯候选; idx: number }>> = [];
+      for (let i = 0; i < 候选们.length; i += 15) {
+        批次们.push(候选们.slice(i, i + 15).map((item, k) => ({ item, idx: i + k })));
+      }
+      const 结果们 = await Promise.all(批次们.map(async batch => {
+        const input = [
+          `【当前世界时间参考】${时间行}`,
+          `【开场正文摘录】\n${正文摘要 || '(无)'}`,
+          `【待筛绿灯条目目录】\n${batch.map(({ item, idx }) => 格式化绿灯目录行(item, idx)).join('\n')}`,
+        ].join('\n\n');
+        const questions: Record<string, any> = {};
+        for (const { item, idx } of batch) {
+          questions[`wb_${idx}`] = {
+            type: 'noul',
+            instructions: `判断目录中 #${idx}「${item.条目名}」是否适合在首次建立世界宏观档案时补扫读入（须属于当前时期可见的宏观世界观、地区格局、独立外部组织/派系、时代形势、公共制度日程，或直接承载势力格局的顶层掌权者设定）。`,
+            criteria: {
+              true_description: '属于当前时期可见的宏观世界观、地区、独立组织/派系、时代形势、公共制度日程，或承载核心势力格局的顶层掌权者',
+              false_description: '属于普通NPC/同伴/攻略对象的个人人设、物品技能百科、系统规则指令，或明显属于未来后期阶段/当前时期不可见的隐藏剧透',
+            },
+          };
+        }
+        return 调用决策接口({ settings, input, questions, signal });
+      }));
+      if (结果们.some(Boolean)) {
+        const 命中带分: Array<{ item: 未激活绿灯候选; 分: number }> = [];
+        结果们.forEach((res, bi) => {
+          if (!res?.answers) return;
+          for (const { item, idx } of 批次们[bi]) {
+            const ans = res.answers[`wb_${idx}`];
+            if (ans && typeof ans.noul === 'number' && 合法置信度(ans.confidence) && ans.noul >= 0.65 && ans.confidence >= 0.6) {
+              命中带分.push({ item, 分: ans.noul + (item.蓝灯提及 ? 0.05 : 0) });
+            }
+          }
+        });
+        命中带分.sort((a, b) => b.分 - a.分);
+        const 选中 = 按预算整条装入(命中带分.map(x => x.item), 上下文.蓝灯字数);
+        return {
+          选中, 方式: '决策模型',
+          说明: `决策模型筛查 ${候选们.length} 条未激活绿灯，选中 ${选中.length} 条${选中.length ? `（${选中.map(c => c.条目名).join('、')}）` : ''}`,
+        };
+      }
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      console.warn('[烟火] 首次绿灯决策筛选失败，回退主模型:', err);
+    }
+  }
+
+  const 池 = 候选们.slice(0, 首次绿灯目录上限);
+  try {
+    const prompt = [
+      `【当前世界时间参考】${时间行}`,
+      `【开场正文摘录】\n${正文摘要 || '(无)'}`,
+      `【未激活绿灯目录（共 ${池.length} 条）】\n${池.map((c, i) => 格式化绿灯目录行(c, i)).join('\n')}`,
+      `请按重要度从高到低选出最多 ${首次绿灯条数上限} 条用于首次建立世界宏观档案的序号。`,
+    ].join('\n\n');
+    const raw = await chatCompletion([
+      {
+        role: 'system',
+        content: '你是世界书设定筛选器。只挑选属于当前时期可见的宏观世界观、地区/城邦、独立外部组织/派系、时代形势、公共制度日程，以及极少数直接承载势力格局的顶层掌权者条目。排除普通NPC个人传记/同伴/攻略角色、物品技能百科、系统规则、以及明显属于未来时期或当前阶段不可见的剧透条目。只返回 JSON 数字序号数组（如 [0,3,5]，无合适条返回 []），不要任何解释。',
+      },
+      { role: 'user', content: prompt },
+    ], { api: settings.接口, temperature: 0.2, max_tokens: 1024, timeoutMs: 30_000, signal });
+    const picked = 解析主模型序号(raw, 池.length).map(i => 池[i]);
+    const 选中 = 按预算整条装入(picked, 上下文.蓝灯字数);
+    return {
+      选中, 方式: '主模型',
+      说明: `主模型筛查 ${池.length}${候选们.length > 池.length ? `/${候选们.length}` : ''} 条未激活绿灯，选中 ${选中.length} 条${选中.length ? `（${选中.map(c => c.条目名).join('、')}）` : ''}`,
+    };
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    console.warn('[烟火] 首次绿灯主模型筛选失败，已降级仅用已激活条目建档:', err);
+    return { 选中: [], 方式: '降级', 说明: `首次绿灯补扫筛选失败，已降级仅用原激活条目建档（${err instanceof Error ? err.message : String(err)}）` };
+  }
 }

@@ -590,6 +590,7 @@ $ease: cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .yh-empty-cta { margin-top: 8px; }
+  .yh-empty-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   .yh-sec-tools { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; .yh-world-add { margin-left: 0; } }
   .yh-merge-box {
     @include surface(var(--yh-accent-line));
@@ -597,7 +598,7 @@ $ease: cubic-bezier(0.22, 1, 0.36, 1);
   }
   .yh-merge-head { display: flex; flex-direction: column; gap: 2px; strong { font-size: $fs-xs; font-weight: $fw-semibold; color: var(--yh-ink); } }
   .yh-merge-summary { margin: 0; @include faint($fs-2xs); }
-  .yh-merge-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .yh-merge-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow-y: auto; }
   .yh-merge-item {
     padding: 8px 10px; border-radius: $r-sm; border: 1px solid var(--yh-line); background: var(--yh-bg);
     display: flex; flex-direction: column; gap: 3px;

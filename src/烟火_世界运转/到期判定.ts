@@ -1,6 +1,7 @@
 import type { WorldData, WorldEvent, 到期判定, 判定结果 } from './schema';
 import { 提取时分分钟, 解析日期 } from './时间校验';
 import { 规范化事件字段 } from './世界字段表';
+import { 属于本地 } from './传播';
 
 const 一日毫秒 = 86400000;
 const 事件键 = (e: WorldEvent) => e.id || e.标题;
@@ -106,4 +107,58 @@ export function 收尾到期判定(基准: Pick<WorldData, '事件'>, 新: World
     return clean as WorldEvent;
   });
   return { 数据: { ...新, 事件, 已结束 }, 备注 };
+}
+
+export interface 阵营点名项 { 组织: string; 结果: 判定结果; 滞后天: number | null; }
+export interface 阵营回合 { 跨日数: number; 组织们: 阵营点名项[]; 地区们: string[]; }
+
+const 阵营回合权重: Readonly<Record<判定结果, number>> = { 推进: 45, 僵持: 30, 受挫: 25 };
+const 全境覆盖词 = /全境|天下|全国|全球|各国|多国|跨国|跨省|跨州|跨区|全大陆/;
+
+/** 大跨日（>= 7 天）由脚本确定性点名外部滞后组织并掷命运，断绝“省略=冻结”的偷懒路径 */
+export function 掷阵营回合(
+  data: Pick<WorldData, '世界' | '组织' | '地区'>,
+  跨日数: number,
+  随机: () => number = 真随机,
+): 阵营回合 | null {
+  const days = Math.floor(Math.max(0, 跨日数));
+  const orgEntries = Object.entries(data.组织 ?? {});
+  if (days < 7 || orgEntries.length < 2) return null;
+  const loc = String(data.世界?.主角所在 ?? '').trim();
+  const baseDay = 解析日期(data.世界?.时间)?.天 ?? null;
+  const nowDay = baseDay != null ? baseDay + days * 一日毫秒 : null;
+  const 算滞后 = (u?: string): number | null => {
+    if (nowDay == null) return null;
+    const t = 解析日期(u)?.天;
+    return t == null ? days : Math.max(0, Math.round((nowDay - t) / 一日毫秒));
+  };
+  const 偏外部 = (f: { 所在地区?: string; 覆盖范围?: string } | undefined): boolean => {
+    if (!loc) return true;
+    const scope = String(f?.覆盖范围 ?? '').trim();
+    const base = String(f?.所在地区 ?? '').trim();
+    if (scope && 全境覆盖词.test(scope)) return true;
+    const place = base || scope;
+    return Boolean(place) && !属于本地({ 地点: place }, loc);
+  };
+  const 目标组织数 = days >= 30
+    ? Math.min(3, orgEntries.length)
+    : orgEntries.length <= 3 ? 1 : Math.min(2, orgEntries.length);
+  const 排序池 = orgEntries
+    .map(([name, f]) => ({ name, ext: 偏外部(f), lag: 算滞后(f?.更新于), tie: 随机() }))
+    .sort((a, b) => Number(b.ext) - Number(a.ext) || (b.lag ?? days) - (a.lag ?? days) || a.tie - b.tie);
+  const 组织们: 阵营点名项[] = 排序池.slice(0, 目标组织数).map(x => ({
+    组织: x.name,
+    结果: 按权重取(阵营回合权重, 随机()),
+    滞后天: x.lag,
+  }));
+
+  const 地区们: string[] = [];
+  if (days >= 30) {
+    const extRegs = Object.entries(data.地区 ?? {})
+      .filter(([name]) => !loc || !属于本地({ 地点: name }, loc))
+      .map(([name, r]) => ({ name, lag: 算滞后(r?.更新于), tie: 随机() }))
+      .sort((a, b) => (b.lag ?? days) - (a.lag ?? days) || a.tie - b.tie);
+    for (const r of extRegs.slice(0, 2)) 地区们.push(r.name);
+  }
+  return { 跨日数: days, 组织们, 地区们 };
 }

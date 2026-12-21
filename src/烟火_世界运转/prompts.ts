@@ -1,5 +1,6 @@
 import type { Settings, WorldData, 判定结果 } from './schema';
 import type { 跨日判定 } from './时间校验';
+import type { 阵营回合 } from './到期判定';
 import { 解析日期 } from './时间校验';
 import { FACTION_LIMIT, METRIC_LIMIT, OCCASION_LIMIT, REGION_LIMIT, SEED_LIMIT, TREND_LIMIT, 档案层顺序, 取层, 提示词JSON示例, 事件JSON示例 } from './世界字段表';
 import { 构建公开摘要, 了结注入窗口天数 } from './公开摘要';
@@ -212,7 +213,7 @@ export interface TickInput {
   工作事件?: readonly string[]; 运转?: Partial<Settings['运转']>;
   playerName: string | null; playerDesc: string; 预填充?: boolean;
   世界形势?: boolean; 世界日程: boolean; 世界指标: boolean; 世界密度: 运转密度;
-  到期判定?: Readonly<Record<string, 判定结果>>; 彼方人物动向?: string; 自定义提示词?: string;
+  到期判定?: Readonly<Record<string, 判定结果>>; 阵营回合?: 阵营回合 | null; 彼方人物动向?: string; 自定义提示词?: string;
   语义信号?: string;
 }
 
@@ -282,6 +283,12 @@ ${彼方文本}
   const 槽位提醒 = input.跨日 !== '首次' && 组织数 >= 12
     ? `\n【组织槽位提醒】当前已有 ${组织数}/${FACTION_LIMIT} 个活跃组织，槽位吃紧：同阵营普通下属部门/分堂/小队不要再另开组织槽；可将细碎下属标 "状态":"已并入"（附完整结束原因）并回母组织，并把下属名称写入母组织「别名」腾出名额。`
     : '';
+  const 阵营回合段 = input.阵营回合 && input.阵营回合.组织们.length > 0
+    ? `\n【大跨日阵营回合（必做，本次跨越 ${input.阵营回合.跨日数} 世界日）】以下外部势力已长期滞后，本轮必须按脚本掷骰结果结算其这 ${input.阵营回合.跨日数} 天内的实质阶段演变（不得省略）：\n`
+      + input.阵营回合.组织们.map(x => `- 组织「${x.组织}」→ 命运判定：${x.结果}（须更新其 动向，可同步刷新 现状/实力）`).join('\n')
+      + (input.阵营回合.地区们.length ? `\n- 滞后远方地区：${input.阵营回合.地区们.map(r => `「${r}」`).join('、')}（须刷新其 局势 为新阶段面貌）` : '')
+      + `\n- 本轮至少须推进或新立 1 件来自上述外部势力或远方形势的独立公共事态（严禁拿主角当前训练/个人日常充数）${input.阵营回合.跨日数 >= 30 ? '；跨越逾月，早已过时的旧事态应果断标“阶段”:“已结束”（附结束原因）腾出舞台' : ''}。`
+    : '';
   const rawRecall = String(input.recallContext ?? '').trim();
   const 有效回忆上下文 = !rawRecall ? '(无)' : (!String(input.memory ?? '').trim() && rawRecall.length > 200 && rawRecall.startsWith('[') ? '(无对应记忆正文，已省略冗余编码清单)' : rawRecall);
   const 终止归档段 =
@@ -319,7 +326,7 @@ ${input.playerDesc || '(无)'}${彼方段}${自定义段}${语义段}
 正文时间约束：${input.时间约束}
 上次推进的世界时间：${world.世界.时间 || '(首次建档)'}
 时间跳跃：${input.timeJump ?? '无'}
-本轮跨日(脚本算出)：${input.跨日 === '首次' ? '首次，不给予大跳额度' : input.跨日 ? `${input.跨日.最少}~${input.跨日.最多}世界日` : '不可判定，不给予大跳额度'}${首次破冰}${空盘排查}${舞台补齐}${格局补全}${跨日巡检}${日程触发}${所在地补录}${活度与保鲜提醒}${槽位提醒}
+本轮跨日(脚本算出)：${input.跨日 === '首次' ? '首次，不给予大跳额度' : input.跨日 ? `${input.跨日.最少}~${input.跨日.最多}世界日` : '不可判定，不给予大跳额度'}${首次破冰}${空盘排查}${舞台补齐}${格局补全}${跨日巡检}${日程触发}${所在地补录}${活度与保鲜提醒}${槽位提醒}${阵营回合段}
 
 输出“烟火增量-v2” JSON，只返回有实质变化的条目。`;
   return [

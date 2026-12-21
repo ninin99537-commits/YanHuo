@@ -69,7 +69,7 @@ export interface WorldbookReadOptions {
   excludeNames?: string[]; includeGlobal?: boolean; expectedAM?: string[]; extraFactsScanText?: string;
   严格?: boolean; 禁用缓存?: boolean; signal?: AbortSignal; 模板重试等待毫秒?: readonly number[];
 }
-export interface 世界书条目来源 { 书名: string; uid: number | null; AM关键词: string[]; 分类: '设定' | '记忆'; 条目名: string; text: string; }
+export interface 世界书条目来源 { 书名: string; uid: number | null; AM关键词: string[]; 分类: '设定' | '记忆'; 条目名: string; text: string; 常驻?: boolean; }
 export interface 世界书包 { facts: string; memory: string; entries: 世界书条目来源[]; warnings: string[]; mode: '独立重扫'; sameRequest: false; 缺失AM: string[]; 扫描书: string[]; }
 
 const 空包 = (warnings: string[], 扫描书: string[] = []): 世界书包 => ({ facts: '', memory: '', entries: [], warnings, mode: '独立重扫', sameRequest: false, 缺失AM: [], 扫描书 });
@@ -199,7 +199,8 @@ export async function getActiveWorldbookBundle(scanText: string, options: Worldb
     const uid = await 取uid(书名, entry, 严格, warnings, bookCache);
     try {
       const text = await 求值条目文本(entry.content, ctx, String(entry.content).includes('<%') ? actEnv : null, label);
-      if (text.trim()) entries.push({ 书名, uid, AM关键词: AM, 分类: AM.length > 0 ? '记忆' : '设定', 条目名: label, text });
+      const isConst = entry.strategy?.type === 'constant' || entry.constant === true;
+      if (text.trim()) entries.push({ 书名, uid, AM关键词: AM, 分类: AM.length > 0 ? '记忆' : '设定', 条目名: label, text, ...(isConst ? { 常驻: true } : {}) });
     } catch (e) {
       const reason = e instanceof 条目求值失败 ? e.message : `求值异常: ${e instanceof Error ? e.message : String(e)}`;
       AM.forEach(r => skippedAM.add(r));

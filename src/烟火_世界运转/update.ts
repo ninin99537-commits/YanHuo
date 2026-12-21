@@ -17,19 +17,20 @@ import { 建立世界时间约束, 描述世界日差, 算跨世界日 } from '.
 import { 构建公开摘要, 选工作事件 } from './公开摘要';
 import { 属于本地 } from './传播';
 import { 版本标签 } from './版本';
-import { 判定给模型, 掷到期判定, 收尾到期判定 } from './到期判定';
+import { 判定给模型, 掷到期判定, 掷阵营回合, 收尾到期判定 } from './到期判定';
 import { 维护节奏 } from './节奏';
 import { 格式化彼方公域切片, 读取彼方公域切片 } from './彼方联动';
-import { 决策已配置, 执行前置决策, 执行后置决策, 应用后置决策, 筛选首次建档绿灯, type 前置决策 } from './决策';
+import { 决策已配置, 执行前置决策, 执行后置决策, 应用后置决策, 筛选首次建档绿灯, 过滤个人人设绿灯, type 前置决策 } from './决策';
 import type { WorldData } from './schema';
 
-export function 收集世界实体扫描词(data: WorldData): string {
+export function 收集世界实体扫描词(data: WorldData, 选项?: { 含人名?: boolean }): string {
+  const 含人名 = 选项?.含人名 !== false;
   const words = new Set<string>();
   const add = (v: unknown) => { const t = String(v ?? '').trim(); if (t.length >= 2) words.add(t); };
   for (const k of [...Object.keys(data.地区 ?? {}), ...Object.keys(data.形势 ?? {})]) add(k);
-  for (const [k, f] of Object.entries(data.组织 ?? {})) { add(k); add(f?.负责人); }
+  for (const [k, f] of Object.entries(data.组织 ?? {})) { add(k); if (含人名) add(f?.负责人); }
   for (const s of data.暗线 ?? []) add(s?.标题);
-  for (const e of data.事件 ?? []) { add(e?.标题); add(e?.地点); add(e?.组织); add(e?.代表人物); }
+  for (const e of data.事件 ?? []) { add(e?.标题); add(e?.地点); add(e?.组织); if (含人名) add(e?.代表人物); }
   return [...words].join(' ');
 }
 
@@ -246,12 +247,37 @@ export async function updateWorld(force = false, options?: 推进选项): Promis
       console.info(`[烟火] ${msg}`);
       return { 状态: '跳过', 说明: msg };
     }
+    const 跨日数 = typeof crossed === 'object' && crossed ? Math.max(crossed.最少, crossed.最多) : 0;
+    const 大跨日 = 跨日数 >= 7 && data.锚点楼层 >= 0;
+    const 本轮新增楼层 = 大跨日 ? input.recent.filter(m => input.unprocessedIds.includes(m.message_id)) : [];
+    const 有效楼层 = 本轮新增楼层.length > 0 ? 本轮新增楼层 : input.recent;
+    const 有效正文 = 大跨日 && 本轮新增楼层.length > 0
+      ? 本轮新增楼层.map((m, i) => `【${i === 本轮新增楼层.length - 1 ? '本轮最新回复' : `本轮新增回复 ${i + 1}`}】\n${m.正文}`).join('\n\n')
+      : input.reply;
+    const 有效扫描文 = 大跨日 && 本轮新增楼层.length > 0
+      ? 本轮新增楼层.map(m => `【楼层 #${m.message_id} · ${m.角色}】\n${m.原文}`).join('\n\n')
+      : input.scanText;
+    const 阵营回合 = 大跨日 ? 掷阵营回合(data, 跨日数) : null;
     stage = '世界书读取';
-    const books = settings.运转.读取世界书 ? await getActiveWorldbookBundle(input.scanText, {
+    const books = settings.运转.读取世界书 ? await getActiveWorldbookBundle(有效扫描文, {
       excludeNames: settings.运转.世界书排除, includeGlobal: settings.运转.读取全局世界书, expectedAM: recalled,
-      extraFactsScanText: 收集世界实体扫描词(data), signal,
+      extraFactsScanText: 收集世界实体扫描词(data, { 含人名: !大跨日 }), signal,
     }) : null;
     check();
+    let 人设过滤备注 = '';
+    const 原始已激活 = books ? [...books.entries] : [];
+    if (books && books.entries.length > 0) {
+      const 实体名集 = new Set([...Object.keys(data.地区 ?? {}), ...Object.keys(data.组织 ?? {}), ...Object.keys(data.形势 ?? {})]);
+      const 过滤 = await 过滤个人人设绿灯(books.entries, settings, 实体名集, signal);
+      check();
+      if (过滤.剔除.length > 0) {
+        const 省字 = 过滤.剔除.reduce((n, e) => n + e.text.length, 0);
+        books.entries = 过滤.保留;
+        books.facts = 过滤.保留.filter(e => e.分类 === '设定').map(e => e.text).join('\n\n');
+        const 举例 = 过滤.剔除.slice(0, 5).map(e => e.条目名).join('、');
+        人设过滤备注 = `已过滤 ${过滤.剔除.length} 条个人人设绿灯（${举例}${过滤.剔除.length > 5 ? '…' : ''}，省去 ${省字} 字）`;
+      }
+    }
     let 补扫备注 = '';
     let 补扫正文 = '';
     if (crossed === '首次' && settings.运转.读取世界书 && books) {
@@ -264,7 +290,7 @@ export async function updateWorld(force = false, options?: 推进选项): Promis
       } else if (settings.运转.首次建档补扫绿灯 !== false) {
         const 候选 = await 列出未激活绿灯候选({
           scanText: input.scanText, excludeNames: settings.运转.世界书排除,
-          已激活: books.entries, 蓝灯文本: books.facts,
+          已激活: 原始已激活, 蓝灯文本: books.facts,
         });
         check();
         if (候选.length > 0) {
@@ -318,20 +344,25 @@ export async function updateWorld(force = false, options?: 推进选项): Promis
     // 到期判定只作用于本轮工作集：没发给模型的事件不得被收尾记成"未展开沿用"
     const 工作集判定 = new Map([...本轮判定].filter(([k]) => workEvents.includes(k)));
     const messages = buildTickMessages({
-      world: data, reply: input.reply, replyCount: input.recent.length, context: input.context,
+      world: data, reply: 有效正文, replyCount: 有效楼层.length, context: input.context,
       timeJump: timeConstraint.跳跃, 时间约束: timeConstraint.提示, 跨日: crossed,
       worldbook: 完整世界书设定, memory: books?.memory ?? '', recallContext: JSON.stringify(input.recall),
       工作事件: workEvents, 运转: settings.运转,
       playerName: host.persona.name(), playerDesc: host.persona.description(),
       预填充: settings.运转.预填充, 世界形势: settings.运转.世界形势,
       世界日程: settings.运转.世界日程, 世界指标: settings.运转.世界指标, 世界密度: settings.运转.世界密度,
-      到期判定: 判定给模型(工作集判定), 彼方人物动向, 自定义提示词: settings.运转.自定义提示词,
+      到期判定: 判定给模型(工作集判定), 阵营回合, 彼方人物动向, 自定义提示词: settings.运转.自定义提示词,
       语义信号: 前置?.提示文本 ?? '',
     });
     const notes = [
-      ...input.warnings, ...(books?.warnings ?? []), ...(补扫备注 ? [补扫备注] : []), '世界书记忆按完整聊天原文独立重扫，未核实与主请求同批',
+      ...input.warnings, ...(books?.warnings ?? []),
+      ...(大跨日 && 本轮新增楼层.length > 0 && 本轮新增楼层.length < input.recent.length ? [`大跨日（${跨日数} 天）已剥离 ${input.recent.length - 本轮新增楼层.length} 条已处理旧楼层，聚焦宏观演进`] : []),
+      ...(人设过滤备注 ? [人设过滤备注] : []),
+      ...(补扫备注 ? [补扫备注] : []),
+      '世界书记忆按完整聊天原文独立重扫，未核实与主请求同批',
       ...(彼方切片 ? [`已联动彼方幕后人物（${彼方切片.条目.length} 人，截至 #${彼方切片.楼层} 楼；仅公域与暗中打算字段）`] : []),
       ...[...本轮判定].map(([k, j]) => `到期判定：${data.事件.find(e => (e.id || e.标题) === k)?.标题 ?? k} → ${j.结果}`),
+      ...(阵营回合 ? [`大跨日阵营点名（跨 ${阵营回合.跨日数} 天）：${阵营回合.组织们.map(x => `${x.组织}→${x.结果}`).join('、')}${阵营回合.地区们.length ? `；远方地区：${阵营回合.地区们.join('、')}` : ''}`] : []),
       ...(前置?.提示文本 ? ['语义信号：' + 前置.提示文本.replace(/\n/g, '；')] : []),
     ];
     debug.开始新记录({
@@ -341,9 +372,12 @@ export async function updateWorld(force = false, options?: 推进选项): Promis
     });
     stage = '模型调用';
     let 原始世界候选: unknown = null;
+    const 最多尝试 = (settings.运转.重试次数 ?? 2) + 1;
+    let 校验次 = 0;
+    let 阵营未达标备注 = '';
     const result = await 请求并校验({
       messages, 预填充: settings.运转.预填充, signal,
-      最多尝试: (settings.运转.重试次数 ?? 2) + 1,
+      最多尝试,
       发请求: (prompt, opts) => { check(); return chatCompletion(prompt, { ...opts, api: settings.接口 }); },
       解析: text => {
         stage = 'JSON解析'; check();
@@ -353,9 +387,28 @@ export async function updateWorld(force = false, options?: 推进选项): Promis
       },
       校验: candidate => {
         stage = '字段校验'; check();
+        校验次++;
         if (candidate.协议 !== '烟火增量-v2' && candidate.协议 !== '烟火增量-v1') throw Error('响应必须声明协议“烟火增量-v2”，未按形似内容猜测协议');
         原始世界候选 = candidate.世界;
-        return validateAndNormalize(candidate, data, timeConstraint, { 密度: settings.运转.世界密度, 运转: settings.运转, 工作事件: workEvents, 正文: input.latestReply });
+        const next = validateAndNormalize(candidate, data, timeConstraint, { 密度: settings.运转.世界密度, 运转: settings.运转, 工作事件: workEvents, 正文: input.latestReply });
+        if (阵营回合 && 阵营回合.组织们.length > 0) {
+          const 未动 = 阵营回合.组织们.filter(x => {
+            const oldM = String(data.组织?.[x.组织]?.动向 ?? '').trim();
+            const newM = String(next.组织?.[x.组织]?.动向 ?? '').trim();
+            const 解体 = (next.已解体组织 ?? []).some(a => a.名称 === x.组织);
+            return !解体 && newM === oldM;
+          }).map(x => x.组织);
+          const 已动 = 阵营回合.组织们.length - 未动.length;
+          const 最低要求 = Math.min(阵营回合.组织们.length, Math.max(1, 阵营回合.组织们.length - 1));
+          if (已动 < 最低要求) {
+            const msg = `大跨日阵营回合未结算：被点名外部组织（${未动.join('、')}）动向均未更新`;
+            if (校验次 < 最多尝试) throw Error(msg);
+            阵营未达标备注 = `${msg}（已达重试上限，本次放行）`;
+          } else {
+            阵营未达标备注 = '';
+          }
+        }
+        return next;
       },
       判断错误: (err, phase) => err.name === '失效推进' ? '致命' : phase === '解析' && err.name !== '截断' ? '致命' : phase === '请求' ? '接口' : '反馈',
       名字: '烟火', 结构失败标签: '推进失败', 中断文案: '用户已中断本次推进',
@@ -385,7 +438,7 @@ export async function updateWorld(force = false, options?: 推进选项): Promis
     stage = '快照提交';
     // 收尾只喂工作集那份判定
     const 收尾 = 收尾到期判定(data, result.parsed, 工作集判定);
-    result.parsed = { ...收尾.数据, 维护备注: [...(收尾.数据.维护备注 ?? []), ...收尾.备注, ...后置备注] };
+    result.parsed = { ...收尾.数据, 维护备注: [...(收尾.数据.维护备注 ?? []), ...收尾.备注, ...后置备注, ...(阵营未达标备注 ? [阵营未达标备注] : [])] };
     const 节奏 = 维护节奏(data, result.parsed, 事件账目(data.事件, result.parsed.事件).added.length);
     const 自动速度 = (data.统计.推进次数 ?? 0) === 0 && 世界状态存档.读传讯速度() === '未选'
       ? 推断传讯速度(原始世界候选, result.parsed)

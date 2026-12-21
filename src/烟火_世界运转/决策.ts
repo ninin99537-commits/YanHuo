@@ -2,7 +2,7 @@ import { klona } from 'klona';
 import type { Settings, WorldData, WorldEvent, WorldSeed } from './schema';
 import { chatCompletion } from './api';
 import { 调用决策接口, type 决策答案项 } from '../共用/决策接口';
-import type { 未激活绿灯候选 } from './worldbook-read';
+import type { 世界书条目来源, 未激活绿灯候选 } from './worldbook-read';
 import { 事件内容签名 } from './到期判定';
 import { 重写事件引用 } from './世界数据';
 
@@ -954,4 +954,89 @@ export async function 筛选首次建档绿灯(
     console.warn('[烟火] 首次绿灯主模型筛选失败，已降级仅用已激活条目建档:', err);
     return { 选中: [], 方式: '降级', 说明: `首次绿灯补扫筛选失败，已降级仅用原激活条目建档（${err instanceof Error ? err.message : String(err)}）` };
   }
+}
+
+const 个人人设特征组: readonly RegExp[] = [
+  /##\s*履历|人物小传|角色档案/,
+  /(?:^|\n)\s*[-*]?\s*姓名[：:]/,
+  /外貌与随身物|外貌特征|身高[：:]|三围/,
+  /亲属与人际|人际关系/,
+  /性格运作|性格底色|说话风格|口癖/,
+  /声部一|声部二|声部三/,
+  /好感度|攻略|性癖/,
+];
+const 宏观标题保护式 = /世界观|世界法则|物理边界|地理|城墙|城镇|地图|兵团|组织|势力|派系|王政|帝国|王国|朝廷|宗门|商会|教派|制度|历法|时间线|总览|纪年|格局|体系/;
+const 人设判定缓存 = new Map<string, boolean>();
+export const 清空人设判定缓存 = (): void => { 人设判定缓存.clear(); };
+
+/** 判断单条绿灯设定是否明显是个人 NPC 角色卡（绝不触碰蓝灯常驻与宏观设定） */
+export function 是明显个人人设绿灯(entry: Pick<世界书条目来源, '条目名' | 'text' | '分类' | '常驻'>, 实体名集?: ReadonlySet<string>): boolean {
+  if (entry.分类 !== '设定' || entry.常驻) return false;
+  const name = String(entry.条目名 ?? '').trim();
+  if (实体名集?.has(name)) return false;
+  const text = String(entry.text ?? '');
+  let hits = 0;
+  for (const re of 个人人设特征组) if (re.test(text)) hits++;
+  if (hits >= 2) return true;
+  return false;
+}
+
+/** 从已激活的世界书设定中过滤纯个人 NPC 角色卡绿灯（结构快判 + 决策模型单次缓存兜底），省 token 防分心 */
+export async function 过滤个人人设绿灯(
+  entries: readonly 世界书条目来源[],
+  settings: Settings,
+  实体名集?: ReadonlySet<string>,
+  signal?: AbortSignal,
+): Promise<{ 保留: 世界书条目来源[]; 剔除: 世界书条目来源[] }> {
+  const 保留: 世界书条目来源[] = [];
+  const 剔除: 世界书条目来源[] = [];
+  const 待决策: 世界书条目来源[] = [];
+
+  for (const e of entries) {
+    if (e.分类 !== '设定' || e.常驻) { 保留.push(e); continue; }
+    if (是明显个人人设绿灯(e, 实体名集)) { 剔除.push(e); continue; }
+    const name = String(e.条目名 ?? '').trim();
+    if (实体名集?.has(name) || 宏观标题保护式.test(name) || e.text.length < 300) { 保留.push(e); continue; }
+    const ck = `${e.书名}\0${e.uid ?? name}\0${e.text.length}`;
+    if (人设判定缓存.has(ck)) {
+      if (人设判定缓存.get(ck)) 剔除.push(e);
+      else 保留.push(e);
+      continue;
+    }
+    待决策.push(e);
+  }
+
+  if (待决策.length > 0 && 决策已配置(settings)) {
+    const 批次 = 待决策.slice(0, 15);
+    const input = 批次.map((e, i) => `#${i}｜${e.条目名}｜${e.text.slice(0, 260).replace(/\s+/g, ' ')}`).join('\n');
+    const questions: Record<string, any> = {};
+    批次.forEach((e, i) => {
+      questions[`npc_${i}`] = {
+        type: 'noul',
+        instructions: `判断世界书条目 #${i}「${e.条目名}」是否属于纯个人 NPC 角色人设卡（描写单个角色的外貌、性格、口癖、台词、个人关系），而非宏观世界观、地区、组织/势力、制度规则或公共事件。`,
+        criteria: {
+          true_description: '属于单个角色的个人人设卡/人物传记/台词性格指南',
+          false_description: '属于世界观、地区、组织/势力、制度法则或公共事件设定',
+        },
+      };
+    });
+    try {
+      const res = await 调用决策接口({ settings, input, questions, signal });
+      批次.forEach((e, i) => {
+        const ck = `${e.书名}\0${e.uid ?? e.条目名}\0${e.text.length}`;
+        const ans = res?.answers?.[`npc_${i}`];
+        const isPersona = Boolean(ans && typeof ans.noul === 'number' && 合法置信度(ans.confidence) && ans.noul >= 0.72 && ans.confidence >= 0.65);
+        if (ans) 人设判定缓存.set(ck, isPersona);
+        if (isPersona) 剔除.push(e);
+        else 保留.push(e);
+      });
+      for (const rest of 待决策.slice(15)) 保留.push(rest);
+    } catch {
+      for (const e of 待决策) 保留.push(e);
+    }
+  } else {
+    for (const e of 待决策) 保留.push(e);
+  }
+
+  return { 保留, 剔除 };
 }

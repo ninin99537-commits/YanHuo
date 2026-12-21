@@ -37,8 +37,8 @@ export interface 推进结果 { 状态: '已提交' | '待同步' | '跳过' | '
 export interface 推进选项 { 指定补扫绿灯?: ReadonlyArray<{ 书名: string; entry: any }>; }
 let isUpdating = false;
 
-/** 供空档手动挑条面板使用：复用最新楼层扫描文本列出未激活绿灯候选 */
-export async function 预览首次建档绿灯候选(): Promise<未激活绿灯候选[]> {
+/** 供空档手动挑条面板使用：复用最新楼层扫描文本列出未激活绿灯候选与已自动激活设定名 */
+export async function 预览首次建档绿灯候选(): Promise<{ 候选: 未激活绿灯候选[]; 已激活设定: string[] }> {
   const settings = klona(getFreshSettings());
   const host = useHost();
   const saved = 世界状态存档.读取();
@@ -56,7 +56,9 @@ export async function 预览首次建档绿灯候选(): Promise<未激活绿灯�
   const books = scanText
     ? await getActiveWorldbookBundle(scanText, { excludeNames: settings.运转.世界书排除, includeGlobal: false })
     : null;
-  return 列出未激活绿灯候选({ scanText, excludeNames: settings.运转.世界书排除, 已激活: books?.entries ?? [], 蓝灯文本: books?.facts ?? '' });
+  const 已激活设定 = (books?.entries ?? []).filter(e => e.分类 === '设定').map(e => e.条目名);
+  const 候选 = await 列出未激活绿灯候选({ scanText, excludeNames: settings.运转.世界书排除, 已激活: books?.entries ?? [], 蓝灯文本: books?.facts ?? '' });
+  return { 候选, 已激活设定 };
 }
 let generation = 0;
 let activeAnchor: number | null = null;

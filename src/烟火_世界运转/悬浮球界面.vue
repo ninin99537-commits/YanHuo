@@ -529,21 +529,21 @@ function confirmFactionMerge() {
 
 const tickNow = async () => { await updateWorld(true); };
 const loadingGreenPicker = ref(false);
-const greenPicker = ref<Array<未激活绿灯候选 & { 选中: boolean }> | null>(null);
-const selectedGreens = computed(() => (greenPicker.value ?? []).filter(i => i.选中));
+const greenPicker = ref<{ 已激活: string[]; 项: Array<未激活绿灯候选 & { 选中: boolean }> } | null>(null);
+const selectedGreens = computed(() => (greenPicker.value?.项 ?? []).filter(i => i.选中));
 const selectedGreenChars = computed(() => selectedGreens.value.reduce((n, i) => n + i.字数, 0));
 async function openGreenPicker() {
   if (loadingGreenPicker.value || updatingActive.value) return;
   loadingGreenPicker.value = true;
   try {
-    const list = await 预览首次建档绿灯候选();
-    if (!list.length) { toastInfo('当前世界书没有额外的未激活绿灯条目，可直接初始化'); return; }
-    greenPicker.value = list.map(item => ({ ...item, 选中: item.蓝灯提及 }));
+    const { 候选, 已激活设定 } = await 预览首次建档绿灯候选();
+    if (!候选.length) { toastInfo('当前世界书没有额外的未激活绿灯条目，可直接初始化'); return; }
+    greenPicker.value = { 已激活: 已激活设定, 项: 候选.map(item => ({ ...item, 选中: false })) };
   } catch (e) {
     toastError(e instanceof Error ? e.message : String(e), '烟火·读取世界书绿灯失败');
   } finally { loadingGreenPicker.value = false; }
 }
-const setAllGreens = (v: boolean) => { greenPicker.value?.forEach(i => { i.选中 = v; }); };
+const setAllGreens = (v: boolean) => { greenPicker.value?.项.forEach(i => { i.选中 = v; }); };
 async function confirmGreenInit() {
   if (!greenPicker.value) return;
   const picked = selectedGreens.value.map(({ 书名, entry }) => ({ 书名, entry }));
@@ -962,8 +962,8 @@ const 世界档案段 = computed(() => [
 <button v-if="!settings.接口.地址 || !settings.接口.模型" class="yh-btn yh-btn-primary yh-btn-sm yh-empty-cta" @click="开子页('settings')"><PhGear :size="12" weight="regular" />前往配置接口</button>
 <div v-else class="yh-empty-actions"><button class="yh-btn yh-btn-primary yh-btn-sm" :disabled="updatingActive" @click="tickNow"><PhLightning :size="12" weight="fill" />从开场白/正文初始化世界</button><button v-if="settings.运转.读取世界书" class="yh-btn yh-btn-sm" :disabled="updatingActive || loadingGreenPicker" title="手动勾选要一并读入的未激活绿灯设定后再建档" @click="openGreenPicker">{{ loadingGreenPicker ? '读取中…' : '挑世界书建档' }}</button></div>
 <div v-if="greenPicker" class="yh-merge-box yh-empty-cta">
-<div class="yh-merge-head"><strong>勾选要补扫的未激活绿灯（已选 {{ selectedGreens.length }}/{{ greenPicker.length }} 条，约 {{ selectedGreenChars }} 字）</strong><p class="yh-merge-summary">仅列角色书/聊天书中启用且符合当前时期条件的绿灯，不改动世界书开关</p></div>
-<ul class="yh-merge-list"><li v-for="item in greenPicker" :key="item.id" class="yh-merge-item" :class="{ 'is-unchecked': !item.选中 }"><label class="yh-merge-check"><input v-model="item.选中" type="checkbox" /><span class="yh-merge-flow"><strong>{{ item.条目名 }}</strong><span class="yh-badge yh-badge-plain">{{ item.字数 }}字</span><span v-if="item.蓝灯提及" class="yh-badge yh-badge-add">蓝灯提及</span></span></label><p v-if="item.预览" class="yh-merge-reason">{{ item.预览 }}</p></li></ul>
+<div class="yh-merge-head"><strong>补选未激活绿灯（已选 {{ selectedGreens.length }}/{{ greenPicker.项.length }} 条，约 {{ selectedGreenChars }} 字）</strong><p v-if="greenPicker.已激活.length" class="yh-merge-summary">已自动激活 {{ greenPicker.已激活.length }} 条设定（默认读入，无需再选）：{{ greenPicker.已激活.join('、') }}</p><p class="yh-merge-summary">以下仅列尚未激活且符合当前时期条件的绿灯，勾选想额外补扫的条目即可</p></div>
+<ul class="yh-merge-list"><li v-for="item in greenPicker.项" :key="item.id" class="yh-merge-item" :class="{ 'is-unchecked': !item.选中 }"><label class="yh-merge-check"><input v-model="item.选中" type="checkbox" /><span class="yh-merge-flow"><strong>{{ item.条目名 }}</strong><span class="yh-badge yh-badge-plain">{{ item.字数 }}字</span><span v-if="item.蓝灯提及" class="yh-badge yh-badge-add">设定提及</span></span></label><p v-if="item.预览" class="yh-merge-reason">{{ item.预览 }}</p></li></ul>
 <div class="yh-edit-actions"><button class="yh-btn yh-btn-primary yh-btn-sm" :disabled="updatingActive" @click="confirmGreenInit"><PhCheck :size="12" weight="bold" />按所选建档（{{ selectedGreens.length }} 条）</button><button class="yh-btn yh-btn-sm" @click="setAllGreens(true)">全选</button><button class="yh-btn yh-btn-sm" @click="setAllGreens(false)">清空</button><button class="yh-btn yh-btn-sm" @click="greenPicker = null">取消</button></div>
 </div>
 </div>

@@ -15,6 +15,7 @@ export interface 弹条宿主 {
   parentWin: Ref<Window | null>;
   panelOpen: Ref<boolean>;
   贴球锚点: Ref<{ x: number; y: number; r: number }>;
+  同步贴球锚点?: (强制?: boolean) => void;
   theme: Ref<'dark' | 'light'>;
   viewportW(): number;
   viewportH(): number;
@@ -109,6 +110,7 @@ export function 使用推进弹条(依赖: 推进弹条依赖, 宿主: 弹条宿
     pillEl.value = el;
     计时器 = setInterval(() => { clock.textContent = 计时文本(); }, 1000);
     上色();
+    宿主.同步贴球锚点?.();
     定位();
   }
 

@@ -123,8 +123,9 @@ export function 使用面板机制(配置: 面板机制配置) {
     return true;
   }
 
-  /** 矩形盯守的两个通道: 属性观察器(瞬时命中) + 慢轮询(兜底) —— 收纳类插件不发任何事件 */
-  let 量球定时器: number | null = null;
+  /** 矩形盯守通道: 属性观察器(瞬时命中) + 单帧 rAF 合并 —— 不再挂 setInterval 慢轮询以免流式期间反复引爆强制回流 */
+  let 量球帧号: number | null = null;
+  let 量球待强制 = false;
   /** 2026-11-13 P1-7: 我们把 resize 监听挂到了哪个窗口 —— 卸载时用它摘，不依赖 ref 还活着 */
   let 挂了resize的窗口: Window | null = null;
   let 量球观察器: MutationObserver | null = null;
@@ -216,6 +217,18 @@ export function 使用面板机制(配置: 面板机制配置) {
     if (!强制 && Math.abs(旧.x - 锚.x) < 0.5 && Math.abs(旧.y - 锚.y) < 0.5 && Math.abs(旧.r - 锚.r) < 0.5) return;
     贴球锚点.value = 锚;
     配置.提示条.设锚点(锚.x, 锚.y);
+  }
+
+  /** 把同一帧内多次 style/class/状态变更合并到下一帧 rAF 只量一次，避免微任务里"先写后读"强制同步回流 */
+  function 调度同步贴球锚点(强制 = false): void {
+    if (强制) 量球待强制 = true;
+    if (量球帧号 !== null) return;
+    量球帧号 = window.requestAnimationFrame(() => {
+      量球帧号 = null;
+      const 本次强制 = 量球待强制;
+      量球待强制 = false;
+      同步贴球锚点(本次强制);
+    });
   }
 
   /** 面板位置(null=默认居中); 面板宽高由 CSS 决定 */
@@ -512,8 +525,8 @@ export function 使用面板机制(配置: 面板机制配置) {
   });
   // 面板开着时压住**本插件自己的**提示条(它会被面板盖住/挡住操作), 关掉再补发。
   watch(panelOpen, 开 => 配置.提示条.设抑制?.(开));
-  // iframe 一动(拖动/展开)就立刻重量真实矩形 —— 否则弹条/气泡要等下一次轮询才知道球挪了
-  watch([panelOpen, anchorX, anchorY, panelPos], () => requestAnimationFrame(() => 同步贴球锚点(true)));
+  // iframe 一动(拖动/展开)就在下一帧合并重量真实矩形 —— 不再依赖后台定时器轮询
+  watch([panelOpen, anchorX, anchorY, panelPos], () => 调度同步贴球锚点(true));
   // 拖动中不落盘: 拖球时 anchorX/anchorY 每帧都变, 而 偏好.写 会**读一次全局变量再写一次**
   // (跨插件宿主调用) —— 按帧来就是每帧一次平台往返。松手时由 onOrbUp / 面板拖动的 onUp 各写一次。
   watch([anchorX, anchorY], () => {
@@ -656,15 +669,20 @@ export function 使用面板机制(配置: 面板机制配置) {
     兜底球心();
     applyFrame();
     同步贴球锚点(true);
-    // 收纳类插件直接搬 iframe 本体(改内联 left/top)、且不发任何事件 —— 只能自己盯住真实矩形。
-    // 双通道: MutationObserver 抓属性改动(命中即瞬时), 慢轮询只作兜底。
-    // **不用快轮询**: getBoundingClientRect 在脏布局上会触发整页回流, 为一次搬迁一直按秒级跑不划算。
+    // 收纳类插件直接搬 iframe 本体(改内联 style / data-fd-* 属性)、且不发任何事件 —— 靠 MutationObserver
+    // 盯住属性变动并合并到下一帧 rAF 测量；绝不用 setInterval 轮询 getBoundingClientRect()，
+    // 否则 AI 流式吐字把页面样式标脏时，定时读几何会反复引爆数百毫秒的同步强制回流。
     if (!量球观察器 && typeof MutationObserver !== 'undefined') {
-      量球观察器 = new MutationObserver(() => 同步贴球锚点());
+      量球观察器 = new MutationObserver(() => 调度同步贴球锚点());
       const 球元素 = frame.value;
-      if (球元素) 量球观察器.observe(球元素, { attributes: true, attributeFilter: ['style', 'class'] });
+      if (球元素) {
+        量球观察器.observe(球元素, { attributes: true, attributeFilter: ['style', 'class', 'data-fd-docked', 'data-fd-folded'] });
+        const 父容器 = 球元素.parentElement;
+        if (父容器 && 父容器 !== parentWin.value?.document?.body) {
+          量球观察器.observe(父容器, { attributes: true, attributeFilter: ['style', 'class'] });
+        }
+      }
     }
-    if (量球定时器 === null) 量球定时器 = window.setInterval(() => 同步贴球锚点(), 2000);
     try {
       ensurePanelShadow();
     } catch (error) {
@@ -688,8 +706,11 @@ export function 使用面板机制(配置: 面板机制配置) {
     拖球重置定时器 = null;
     挂了resize的窗口?.removeEventListener('resize', onViewportResize);
     挂了resize的窗口 = null;
-    if (量球定时器 !== null) window.clearInterval(量球定时器);
-    量球定时器 = null;
+    if (量球帧号 !== null) {
+      window.cancelAnimationFrame?.(量球帧号);
+      量球帧号 = null;
+    }
+    量球待强制 = false;
     if (尺寸动画定时器 !== null) window.clearTimeout(尺寸动画定时器);
     尺寸动画定时器 = null;
     量球观察器?.disconnect();

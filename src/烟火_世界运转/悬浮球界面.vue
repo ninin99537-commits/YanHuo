@@ -27,7 +27,8 @@ import type { 任意编辑会话, 事件编辑会话, 组织编辑会话, 条目
 import { 取消会话, 打开事件会话, 打开新事件会话, 打开组织会话, 打开概述会话, 打开条目会话, 提交会话 } from './世界编辑会话';
 import type { 世界条目层, 变更返回 } from './世界数据变更';
 import { 属于本地 } from './传播';
-import { 保存事件, 切换关注事件, 建世界数据环境, 导出初始世界模板, 导入初始世界模板, 清空世界, 添加组织, 移除事件, 移除组织, 移除世界条目 } from './世界数据变更';
+import { 保存事件, 切换关注事件, 建世界数据环境, 导出初始世界模板, 导入初始世界模板, 应用组织整合, 清空世界, 添加组织, 移除事件, 移除组织, 移除世界条目 } from './世界数据变更';
+import { 生成组织整合方案, type 组织整合项 } from './组织整合';
 import { 筛事件, 构建推进记录, 构建报错报告, 计算事件可见态, 构建打听文案, 构建编年史, 可打听事件, 见闻可见事件, 取组织关联事件 } from './面板动作';
 import { use名单草稿, 规范标签名单 } from '../共用/名单草稿';
 import { 校验标签规则 } from '../共用/楼层标签过滤';
@@ -122,6 +123,11 @@ function onKeydown(e: KeyboardEvent) {
     e.preventDefault();
     modelMenuOpen.value = false;
     modelQueryDirty.value = false;
+    return;
+  }
+  if (mergePlan.value) {
+    e.preventDefault();
+    mergePlan.value = null;
     return;
   }
   if (会话.value || newFactionDraft.value) {
@@ -472,6 +478,48 @@ function saveNewFaction() {
 }
 const saveFactionEdit = () => 提交并提示(组织会话.value);
 watch(selectedFaction, () => { if (会话.value?.目标.种类 === '组织') 取消编辑(); });
+
+const mergingFactions = ref(false);
+const mergePlan = ref<{ 说明: string; 项: Array<组织整合项 & { 选中: boolean }> } | null>(null);
+const selectedMergeItems = computed(() => (mergePlan.value?.项 ?? []).filter(i => i.选中));
+const freedMergeSlots = computed(() => selectedMergeItems.value.reduce((n, i) => n + Math.max(0, i.来源.length - 1), 0));
+async function onPlanFactionMerge() {
+  if (mergingFactions.value) return;
+  if (!settings.value.接口.地址?.trim() || !settings.value.接口.模型?.trim()) {
+    toastWarning('请先在设置里配置接口地址与模型', '烟火');
+    return;
+  }
+  if (Object.keys(data.value.组织 ?? {}).length < 2) {
+    toastInfo('当前组织不足 2 个，无需整合');
+    return;
+  }
+  mergingFactions.value = true;
+  try {
+    const plan = await 生成组织整合方案(klona(data.value));
+    if (plan.方案.length === 0) {
+      mergePlan.value = null;
+      toastInfo(plan.说明 || '当前组织划分清晰，无需整合');
+      return;
+    }
+    取消编辑();
+    newFactionDraft.value = null;
+    mergePlan.value = { 说明: plan.说明, 项: plan.方案.map(x => ({ ...x, 选中: true })) };
+  } catch (e) {
+    toastError(e instanceof Error ? e.message : String(e), '烟火·组织整合分析失败');
+  } finally {
+    mergingFactions.value = false;
+  }
+}
+function confirmFactionMerge() {
+  const picked = selectedMergeItems.value;
+  if (!picked.length) { toastWarning('请至少勾选一组要整合的组织', '烟火'); return; }
+  const res = 应用组织整合(data.value, picked, 建世界数据环境());
+  if (res.拒绝) { toastWarning(res.拒绝, '烟火'); return; }
+  const firstTarget = picked[0]?.目标名;
+  mergePlan.value = null;
+  if (firstTarget && !(selectedFaction.value in res.数据.组织)) selectedFaction.value = firstTarget;
+  toastSuccess(res.说明);
+}
 
 const tickNow = async () => { await updateWorld(true); };
 const confirmUndo = ref(false);
@@ -1048,7 +1096,18 @@ const 世界档案段 = computed(() => [
 </div>
 
 <section class="yh-sec yh-sec-factions" :class="{ 'is-active-pane': 当前分区 === 'factions' }" data-sec="factions">
-<h3 class="yh-sec-title">组织<span>{{ factionEntries.length }} 个</span><button class="yh-btn yh-btn-sm yh-world-add" @click="startAddFaction"><PhPlus :size="11" weight="bold" />新增</button></h3>
+<h3 class="yh-sec-title">组织<span>{{ factionEntries.length }} 个</span><span class="yh-sec-tools"><button v-if="!见闻模式 && factionEntries.length >= 2" class="yh-btn yh-btn-sm" :disabled="mergingFactions" title="用 AI 合并同阵营下属部门，腾出组织槽位（先预览再确认）" @click="onPlanFactionMerge"><PhArrowsInSimple :size="11" weight="bold" />{{ mergingFactions ? '分析中…' : 'AI 整合' }}</button><button class="yh-btn yh-btn-sm yh-world-add" @click="startAddFaction"><PhPlus :size="11" weight="bold" />新增</button></span></h3>
+<div v-if="mergePlan" class="yh-merge-box">
+<div class="yh-merge-head"><strong>AI 整合建议（已选 {{ selectedMergeItems.length }} 组，可释放 {{ freedMergeSlots }} 个槽位）</strong><p v-if="mergePlan.说明" class="yh-merge-summary">{{ mergePlan.说明 }}</p></div>
+<ul class="yh-merge-list">
+<li v-for="(item, idx) in mergePlan.项" :key="`${item.目标名}-${idx}`" class="yh-merge-item" :class="{ 'is-unchecked': !item.选中 }">
+<label class="yh-merge-check"><input v-model="item.选中" type="checkbox" /><span class="yh-merge-flow">{{ item.来源.join(' + ') }} <strong>→ {{ item.目标名 }}</strong><span v-if="item.合并后.公开性 === '保密'" class="yh-badge yh-badge-secret">保密</span></span></label>
+<p class="yh-merge-reason">{{ item.理由 }}</p>
+<p v-if="item.合并后.别名" class="yh-merge-alias">绿灯词：{{ item.合并后.别名 }}</p>
+</li>
+</ul>
+<div class="yh-edit-actions"><button class="yh-btn yh-btn-primary yh-btn-sm" :disabled="selectedMergeItems.length === 0" @click="confirmFactionMerge"><PhCheck :size="12" weight="bold" />确认整合（{{ selectedMergeItems.length }} 组）</button><button class="yh-btn yh-btn-sm" @click="mergePlan = null">取消</button></div>
+</div>
 <div v-if="newFactionDraft" class="yh-inline-edit">
 <label class="yh-field"><span class="yh-field-label">组织名称</span><input v-model="newFactionDraft.名称" type="text" class="yh-input" placeholder="如 临江商会 / 某科技公司" /></label>
 <label v-for="f in 组织表单字段" :key="f.key" class="yh-field"><span class="yh-field-label">{{ f.label }}</span><textarea v-if="'rows' in f" v-model="newFactionDraft[f.key]" class="yh-input yh-textarea" :rows="f.rows" :placeholder="'ph' in f ? f.ph : ''"></textarea><input v-else v-model="newFactionDraft[f.key]" type="text" class="yh-input" :placeholder="'ph' in f ? f.ph : ''" /></label>

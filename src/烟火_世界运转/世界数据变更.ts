@@ -7,6 +7,7 @@ import { syncWorldbookEntry } from './inject';
 import { useHost } from './host';
 import { 世界状态存档, sanitizeSnapshot } from './保存世界状态';
 import { toastWarning } from './toast';
+import type { 组织整合项 } from './组织整合';
 import { pickEnum, 签事件id, 有世界数据, 重写事件引用 } from './世界数据';
 import { EVENT_LIMIT, 取层, 字段值, 内容字段, 全部字段, 规范化事件字段, type 世界层名, type 世界条目层, type 字段定义 } from './世界字段表';
 import { 清洗24点 } from './时间校验';
@@ -359,6 +360,48 @@ export function 移除组织(数据: WorldData, 名: string, 环境: 世界数�
   if (!Object.prototype.hasOwnProperty.call(map, target)) return { 数据, 说明: '这条组织已经不在清单里了' };
   delete map[target];
   return 落盘并同步({ ...数据, 组织: map }, 环境, `已移除组织「${target}」`);
+}
+
+export function 应用组织整合(数据: WorldData, 方案: readonly 组织整合项[], 环境: 世界数据环境): 变更返回 {
+  if (!方案.length) return 拒绝(数据, '请至少勾选一组要整合的组织');
+  const map: Record<string, WorldFaction> = { ...(数据.组织 ?? {}) };
+  const rename = new Map<string, string>();
+  const worldTime = 清洗24点(文本(数据.世界?.时间));
+  let 组数 = 0;
+  let 释放槽位 = 0;
+
+  for (const 项 of 方案) {
+    const target = 文本(项.目标名);
+    if (!target || !安全键名(target)) continue;
+    const validSrcs = 项.来源.map(文本).filter(n => n && Object.prototype.hasOwnProperty.call(map, n));
+    if (validSrcs.length < 2) continue;
+    // 若目标名已存在于其它未被合并的条目，跳过以防误覆写
+    if (Object.prototype.hasOwnProperty.call(map, target) && !validSrcs.includes(target)) continue;
+    for (const src of validSrcs) {
+      delete map[src];
+      if (src !== target) rename.set(src, target);
+    }
+    const merged: WorldFaction = { ...项.合并后, ...(worldTime ? { 更新于: worldTime } : {}) };
+    map[target] = merged;
+    组数++;
+    释放槽位 += validSrcs.length - 1;
+  }
+
+  if (组数 === 0) return 拒绝(数据, '整合方案已过期（对应组织已被修改或移除），请重新分析');
+
+  const rewriteEvents = (list: WorldEvent[] | undefined): WorldEvent[] =>
+    (list ?? []).map(ev => {
+      const nextOrg = rename.get(文本(ev.组织));
+      return nextOrg ? { ...ev, 组织: nextOrg } : ev;
+    });
+
+  const next: WorldData = {
+    ...数据,
+    组织: map,
+    事件: rewriteEvents(数据.事件),
+    已结束: rewriteEvents(数据.已结束),
+  };
+  return 落盘并同步(next, 环境, `已整合 ${组数} 组组织，释放 ${释放槽位} 个槽位`);
 }
 
 export function 清空世界(环境: 世界数据环境): 变更返回 {

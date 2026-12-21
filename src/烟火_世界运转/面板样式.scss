@@ -590,6 +590,23 @@ $ease: cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .yh-empty-cta { margin-top: 8px; }
+  .yh-sec-tools { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; .yh-world-add { margin-left: 0; } }
+  .yh-merge-box {
+    @include surface(var(--yh-accent-line));
+    display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; padding: 11px 12px;
+  }
+  .yh-merge-head { display: flex; flex-direction: column; gap: 2px; strong { font-size: $fs-xs; font-weight: $fw-semibold; color: var(--yh-ink); } }
+  .yh-merge-summary { margin: 0; @include faint($fs-2xs); }
+  .yh-merge-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .yh-merge-item {
+    padding: 8px 10px; border-radius: $r-sm; border: 1px solid var(--yh-line); background: var(--yh-bg);
+    display: flex; flex-direction: column; gap: 3px;
+    &.is-unchecked { opacity: 0.5; }
+  }
+  .yh-merge-check { display: flex; align-items: flex-start; gap: 7px; cursor: pointer; font-size: $fs-xs; color: var(--yh-ink); input { margin-top: 3px; flex: none; } }
+  .yh-merge-flow { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; line-height: $lh-snug; strong { color: var(--yh-accent); font-weight: $fw-semibold; } }
+  .yh-merge-reason { margin: 0; padding-left: 20px; font-size: $fs-2xs; color: var(--yh-ink-dim); line-height: $lh-snug; }
+  .yh-merge-alias { margin: 0; padding-left: 20px; @include faint($fs-2xs); line-height: $lh-snug; }
   .yh-combo { position: relative; flex: 1; min-width: 0; .yh-input.has-toggle { padding-right: 26px; } }
   .yh-combo-toggle {
     position: absolute; top: 50%; right: 4px; transform: translateY(-50%);

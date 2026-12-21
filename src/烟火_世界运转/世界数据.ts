@@ -332,7 +332,7 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
   const fLayer = 取层('组织');
   const { active: factions, archived: archivedFactions } = 合并可归档层<WorldFaction, WorldArchivedFaction>({
     label: '组织', rawMap: parsed.组织, oldMap: oldData.组织, oldArchived: oldData.已解体组织, limit: fLayer.容量,
-    endRe: 解体状态, endWord: st => (/^已?淡出$/.test(st) ? '淡出' : '解体'),
+    endRe: 解体状态, endWord: st => (/^已?淡出$/.test(st) ? '淡出' : /^已?(?:并入|兼并)$/.test(st) ? '并入' : '解体'),
     reviveMsg: n => `组织「${n}」已经解体，未因旧回忆复活`, fullMsg: n => `组织「${n}」暂无新名额，旧实体不被挤掉`,
     reason: r => 文本(r.结束原因 ?? r.解体原因 ?? r.消亡原因 ?? r.淡出原因),
     merge: (r, o) => 沿用条目(fLayer, r, o as any) as unknown as WorldFaction,

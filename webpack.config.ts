@@ -7,7 +7,6 @@ import { ChildProcess, exec, execSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import zlib from 'node:zlib';
 import RemarkHTML from 'remark-html';
 import { Server } from 'socket.io';
 import TerserPlugin from 'terser-webpack-plugin';
@@ -216,281 +215,6 @@ function tavern_sync(compiler: webpack.Compiler) {
   });
 }
 
-/**
- * 彼方生产包无损瘦身插件：
- * 1. 基于 AST + 词法作用域把高频 `Vue.<helper>` / `(0, v.<helper>)` 提升到顶层短别名（仅处理未遮蔽引用）；
- * 2. 对无静态 import/export 的纯副作用脚本进行 gzip-9 压缩，套原生 `DecompressionStream('gzip')` + `Blob` ES 模块自解压壳。
- * 仅作用于 `彼方_NPC幕后生命状态系统` 生产构建，开发态与其它项目完全不受影响。
- */
-const wpRequire = createRequire(require.resolve('webpack'));
-const acornParser = wpRequire('acorn') as {
-  parse: (input: string, options: { ecmaVersion: string; sourceType: string }) => any;
-};
-const vueRuntimeKeys = new Set<string>(Object.keys(require('vue') as Record<string, unknown>));
-
-function hoistVueHelpersAst(code: string): string {
-  const ast = acornParser.parse(code, { ecmaVersion: 'latest', sourceType: 'module' });
-  let vueDecl: { varName: string; declEnd: number } | null = null;
-  for (const stmt of ast.body) {
-    if (stmt.type !== 'VariableDeclaration') continue;
-    for (const d of stmt.declarations) {
-      if (d.id?.type === 'Identifier' && d.init?.type === 'Identifier' && d.init.name === 'Vue') {
-        vueDecl = { varName: d.id.name, declEnd: d.end };
-        break;
-      }
-    }
-    if (vueDecl) break;
-  }
-  if (!vueDecl) return code;
-
-  const targetVar = vueDecl.varName;
-  const occurrences = new Map<string, Array<{ start: number; end: number }>>();
-  const record = (prop: string, start: number, end: number) => {
-    let list = occurrences.get(prop);
-    if (!list) {
-      list = [];
-      occurrences.set(prop, list);
-    }
-    list.push({ start, end });
-  };
-
-  const collectPatternIds = (pat: any, out: Set<string>) => {
-    if (!pat) return;
-    switch (pat.type) {
-      case 'Identifier': out.add(pat.name); break;
-      case 'AssignmentPattern': collectPatternIds(pat.left, out); break;
-      case 'RestElement': collectPatternIds(pat.argument, out); break;
-      case 'ArrayPattern': for (const e of pat.elements) collectPatternIds(e, out); break;
-      case 'ObjectPattern': for (const p of pat.properties) collectPatternIds(p.type === 'RestElement' ? p.argument : p.value, out); break;
-    }
-  };
-  const collectBlockDecls = (stmts: any[], lexicalOnly: boolean, out: Set<string>) => {
-    for (const s of stmts) {
-      if (!s) continue;
-      if (s.type === 'VariableDeclaration' && (!lexicalOnly || s.kind !== 'var')) {
-        for (const d of s.declarations) collectPatternIds(d.id, out);
-      } else if ((s.type === 'FunctionDeclaration' || s.type === 'ClassDeclaration') && s.id) {
-        out.add(s.id.name);
-      }
-    }
-  };
-  const collectVarDeclsDeep = (node: any, out: Set<string>) => {
-    if (!node || typeof node !== 'object') return;
-    if (node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression') return;
-    if (node.type === 'VariableDeclaration' && node.kind === 'var') {
-      for (const d of node.declarations) collectPatternIds(d.id, out);
-    }
-    for (const k of Object.keys(node)) {
-      if (k === 'start' || k === 'end' || k === 'type') continue;
-      const v = node[k];
-      if (Array.isArray(v)) for (const x of v) collectVarDeclsDeep(x, out);
-      else if (v && typeof v.type === 'string') collectVarDeclsDeep(v, out);
-    }
-  };
-
-  const parenOwnedByParent = (parent: any, key: string) =>
-    (parent?.type === 'IfStatement' && key === 'test') ||
-    (parent?.type === 'WhileStatement' && key === 'test') ||
-    (parent?.type === 'DoWhileStatement' && key === 'test') ||
-    (parent?.type === 'SwitchStatement' && key === 'discriminant') ||
-    (parent?.type === 'WithStatement' && key === 'object');
-
-  const walk = (node: any, shadowed: boolean, parent?: any, parentKey = '') => {
-    if (!node || typeof node !== 'object') return;
-    if (
-      !shadowed &&
-      node.type === 'SequenceExpression' &&
-      node.expressions.length === 2 &&
-      node.expressions[0].type === 'Literal' &&
-      node.expressions[0].value === 0 &&
-      node.expressions[1].type === 'MemberExpression' &&
-      !node.expressions[1].computed &&
-      !node.expressions[1].optional &&
-      node.expressions[1].object.type === 'Identifier' &&
-      node.expressions[1].object.name === targetVar &&
-      node.expressions[1].property.type === 'Identifier' &&
-      vueRuntimeKeys.has(node.expressions[1].property.name)
-    ) {
-      let s = node.start;
-      let e = node.end;
-      if (!parenOwnedByParent(parent, parentKey) && code[s - 1] === '(' && code[e] === ')') { s--; e++; }
-      record(node.expressions[1].property.name, s, e);
-      return;
-    }
-    if (
-      !shadowed &&
-      node.type === 'MemberExpression' &&
-      !node.computed &&
-      !node.optional &&
-      node.object.type === 'Identifier' &&
-      node.object.name === targetVar &&
-      node.property.type === 'Identifier' &&
-      vueRuntimeKeys.has(node.property.name)
-    ) {
-      record(node.property.name, node.start, node.end);
-      return;
-    }
-    if (node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression') {
-      let nextShadowed = shadowed;
-      if (!nextShadowed) {
-        const local = new Set<string>();
-        if (node.id) local.add(node.id.name);
-        for (const p of node.params) collectPatternIds(p, local);
-        collectVarDeclsDeep(node.body, local);
-        if (node.body.type === 'BlockStatement') collectBlockDecls(node.body.body, true, local);
-        if (local.has(targetVar)) nextShadowed = true;
-      }
-      for (const p of node.params) walk(p, nextShadowed, node, 'params');
-      walk(node.body, nextShadowed, node, 'body');
-      return;
-    }
-    if (node.type === 'ClassExpression') {
-      const nextShadowed = shadowed || node.id?.name === targetVar;
-      if (node.superClass) walk(node.superClass, shadowed, node, 'superClass');
-      walk(node.body, nextShadowed, node, 'body');
-      return;
-    }
-    if (node.type === 'BlockStatement') {
-      let nextShadowed = shadowed;
-      if (!nextShadowed) {
-        const local = new Set<string>();
-        collectBlockDecls(node.body, true, local);
-        if (local.has(targetVar)) nextShadowed = true;
-      }
-      for (const s of node.body) walk(s, nextShadowed, node, 'body');
-      return;
-    }
-    if (node.type === 'SwitchStatement') {
-      walk(node.discriminant, shadowed, node, 'discriminant');
-      let nextShadowed = shadowed;
-      if (!nextShadowed) {
-        const local = new Set<string>();
-        for (const c of node.cases) collectBlockDecls(c.consequent, true, local);
-        if (local.has(targetVar)) nextShadowed = true;
-      }
-      for (const c of node.cases) walk(c, nextShadowed, node, 'cases');
-      return;
-    }
-    if (node.type === 'CatchClause') {
-      let nextShadowed = shadowed;
-      if (!nextShadowed && node.param) {
-        const local = new Set<string>();
-        collectPatternIds(node.param, local);
-        if (local.has(targetVar)) nextShadowed = true;
-      }
-      walk(node.body, nextShadowed, node, 'body');
-      return;
-    }
-    if (node.type === 'ForStatement' || node.type === 'ForInStatement' || node.type === 'ForOfStatement') {
-      let nextShadowed = shadowed;
-      const init = node.init || node.left;
-      if (!nextShadowed && init?.type === 'VariableDeclaration' && init.kind !== 'var') {
-        const local = new Set<string>();
-        for (const d of init.declarations) collectPatternIds(d.id, local);
-        if (local.has(targetVar)) nextShadowed = true;
-      }
-      for (const k of Object.keys(node)) {
-        if (k === 'start' || k === 'end' || k === 'type') continue;
-        const v = node[k];
-        if (Array.isArray(v)) for (const x of v) walk(x, nextShadowed, node, k);
-        else if (v && typeof v.type === 'string') walk(v, nextShadowed, node, k);
-      }
-      return;
-    }
-    for (const k of Object.keys(node)) {
-      if (k === 'start' || k === 'end' || k === 'type') continue;
-      if (node.type === 'AssignmentExpression' && k === 'left') continue;
-      if (node.type === 'UpdateExpression' && k === 'argument') continue;
-      if (node.type === 'VariableDeclarator' && k === 'id') continue;
-      if (node.type === 'UnaryExpression' && node.operator === 'delete' && k === 'argument') continue;
-      const v = node[k];
-      if (Array.isArray(v)) for (const x of v) walk(x, shadowed, node, k);
-      else if (v && typeof v.type === 'string') walk(v, shadowed, node, k);
-    }
-  };
-
-  for (const stmt of ast.body) walk(stmt, false, ast, 'body');
-
-  const hot = [...occurrences.entries()]
-    .map(([prop, list]) => [prop, list.filter(x => x.start > vueDecl!.declEnd)] as const)
-    .filter(([, list]) => list.length >= 3)
-    .sort((a, b) => b[1].length - a[1].length);
-  if (hot.length === 0) return code;
-
-  const usedIds = new Set<string>();
-  for (const m of code.matchAll(/\b[A-Za-z_$][\w$]*\b/g)) usedIds.add(m[0]);
-
-  const decls: string[] = [];
-  const edits: Array<{ start: number; end: number; text: string }> = [];
-  const isIdChar = (ch: string | undefined) => !!ch && /[A-Za-z0-9_$]|[^\x00-\x7f]/.test(ch);
-  let seq = 0;
-  for (const [prop, list] of hot) {
-    let alias: string;
-    do { alias = '$V' + (seq++).toString(36); } while (usedIds.has(alias));
-    usedIds.add(alias);
-    decls.push(`${alias}=${targetVar}.${prop}`);
-    for (const loc of list) {
-      const prefix = isIdChar(code[loc.start - 1]) ? ' ' : '';
-      const suffix = isIdChar(code[loc.end]) ? ' ' : '';
-      edits.push({ start: loc.start, end: loc.end, text: `${prefix}${alias}${suffix}` });
-    }
-  }
-  edits.push({ start: vueDecl.declEnd, end: vueDecl.declEnd, text: ',' + decls.join(',') });
-  edits.sort((a, b) => b.start - a.start);
-
-  let out = code;
-  for (const e of edits) out = out.slice(0, e.start) + e.text + out.slice(e.end);
-  acornParser.parse(out, { ecmaVersion: 'latest', sourceType: 'module' });
-  return out;
-}
-
-function createBiFangSlimPlugin(): webpack.WebpackPluginInstance {
-  return {
-    apply(compiler: webpack.Compiler) {
-      compiler.hooks.thisCompilation.tap('BiFangSlimPlugin', compilation => {
-        compilation.hooks.processAssets.tap(
-          {
-            name: 'BiFangSlimPlugin',
-            stage: webpack.Compilation.PROCESS_ASSETS_STAGE_OPTIMIZE_INLINE,
-          },
-          assets => {
-            for (const name of Object.keys(assets)) {
-              if (!name.endsWith('.js')) continue;
-              const raw = assets[name].source().toString();
-              const bannerMatch = raw.match(/^(\/\*![\s\S]*?\*\/\r?\n?)/);
-              const banner = bannerMatch ? bannerMatch[1].trimEnd() + '\n' : '';
-              let body = bannerMatch ? raw.slice(bannerMatch[1].length) : raw;
-              body = body.replace(/\r?\n\/\/# sourceMappingURL=[^\r\n]+\s*$/, '');
-
-              // 1. AST 提升高频 Vue helper
-              const hoisted = hoistVueHelpersAst(body);
-              const ast = acornParser.parse(hoisted, { ecmaVersion: 'latest', sourceType: 'module' });
-              const hasStaticModuleIo = ast.body.some(
-                (n: any) => typeof n.type === 'string' && (n.type.startsWith('Import') || n.type.startsWith('Export')),
-              );
-              if (hasStaticModuleIo) {
-                compilation.updateAsset(name, new webpack.sources.RawSource(banner + hoisted));
-                continue;
-              }
-
-              // 2. gzip-9 无损压缩 + 原生 DecompressionStream 自解压 ESM 壳
-              const b64 = zlib.gzipSync(Buffer.from(hoisted, 'utf8'), { level: 9 }).toString('base64');
-              const wrapped =
-                `${banner}const d=atob('${b64}'),n=d.length,u=new Uint8Array(n);` +
-                `for(let i=0;i<n;i++)u[i]=d.charCodeAt(i);` +
-                `const c=await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('gzip'))).text(),` +
-                `o=URL.createObjectURL(new Blob([c],{type:'text/javascript'}));` +
-                `try{await import(o)}finally{URL.revokeObjectURL(o)}export{};\n`;
-              acornParser.parse(wrapped, { ecmaVersion: 'latest', sourceType: 'module' });
-              compilation.updateAsset(name, new webpack.sources.RawSource(wrapped));
-            }
-          },
-        );
-      });
-    },
-  };
-}
-
 function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Configuration {
   const should_obfuscate = fs
     .readFileSync(path.join(import.meta.dirname, entry.script), 'utf-8')
@@ -499,16 +223,11 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
 
   return (_env, argv) => {
     const isProd = argv.mode === 'production';
-    const isBiFangProd =
-      isProd &&
-      !should_obfuscate &&
-      entry.html === undefined &&
-      entry.script.replaceAll('\\', '/').includes('/彼方_NPC幕后生命状态系统/');
     return {
     experiments: {
       outputModule: true,
     },
-    devtool: isBiFangProd ? false : isProd ? 'source-map' : 'eval-source-map',
+    devtool: isProd ? 'source-map' : 'eval-source-map',
     watchOptions: {
       // 编辑器/工具的原子写会在源码旁留下 .xxx.tmpdir/ 临时目录，里面的文件经常被锁住；
       // chokidar 去 watch 它就会 EBUSY 崩掉（dev 服务跟着一起退）。临时文件一律不看。
@@ -546,10 +265,7 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
       rules: [
         {
           test: /\.vue$/,
-          use: {
-            loader: 'vue-loader',
-            options: isBiFangProd ? { compilerOptions: { comments: false } } : {},
-          },
+          use: 'vue-loader',
           exclude: /node_modules/,
         },
         {
@@ -813,23 +529,13 @@ function parse_configuration(entry: Entry): (_env: any, argv: any) => webpack.Co
               }),
             ]
           : [],
-      )
-      .concat(
-        isBiFangProd ? [createBiFangSlimPlugin()] : [],
       ),
     optimization: {
       minimize: true,
       minimizer: [
         argv.mode === 'production'
           ? new TerserPlugin({
-              terserOptions: isBiFangProd
-                ? {
-                    ecma: 2020,
-                    compress: { ecma: 2020, passes: 2 },
-                    format: { quote_style: 1 },
-                    mangle: { reserved: ['_', 'toastr', 'YAML', '$', 'z'] },
-                  }
-                : { format: { quote_style: 1 }, mangle: { reserved: ['_', 'toastr', 'YAML', '$', 'z'] } },
+              terserOptions: { format: { quote_style: 1 }, mangle: { reserved: ['_', 'toastr', 'YAML', '$', 'z'] } },
             })
           : new TerserPlugin({
               extractComments: false,

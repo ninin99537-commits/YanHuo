@@ -401,7 +401,7 @@ export function 应用组织整合(数据: WorldData, 方案: readonly 组织整
     事件: rewriteEvents(数据.事件),
     已结束: rewriteEvents(数据.已结束),
   };
-  return 落盘并同步(next, 环境, `已整合 ${组数} 组组织，释放 ${释放槽位} 个槽位`);
+  return 落盘并同步(next, 环境, `已整合 ${组数} 组组织，减少 ${释放槽位} 个组织条目`);
 }
 
 export function 清空世界(环境: 世界数据环境): 变更返回 {

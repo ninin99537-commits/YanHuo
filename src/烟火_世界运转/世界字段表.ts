@@ -1,12 +1,13 @@
 import { EVENT_CHANNEL, EVENT_SCALE, EVENT_SECRECY, EVENT_SPREAD, EVENT_STAGE, METRIC_TREND, SEED_MATURITY, 规范化渠道值, 迁移枚举值 } from './schema';
 import { 清洗24点 } from './时间校验';
 
-export const REGION_LIMIT = 16;
+/** 地区与组织不设数量上限（Infinity 让所有 `>= 容量` 的准入检查恒不触发）。 */
+export const REGION_LIMIT = Infinity;
 export const TREND_LIMIT = 8;
 export const SEED_LIMIT = 8;
 export const OCCASION_LIMIT = 8;
 export const METRIC_LIMIT = 8;
-export const FACTION_LIMIT = 16;
+export const FACTION_LIMIT = Infinity;
 export const EVENT_LIMIT = 30;
 
 export const 事件枚举 = {

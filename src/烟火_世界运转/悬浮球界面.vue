@@ -1130,9 +1130,9 @@ const 世界档案段 = computed(() => [
 </div>
 
 <section class="yh-sec yh-sec-factions" :class="{ 'is-active-pane': 当前分区 === 'factions' }" data-sec="factions">
-<h3 class="yh-sec-title">组织<span>{{ factionEntries.length }} 个</span><span class="yh-sec-tools"><button v-if="!见闻模式 && factionEntries.length >= 2" class="yh-btn yh-btn-sm" :disabled="mergingFactions" title="用 AI 合并同阵营下属部门，腾出组织槽位（先预览再确认）" @click="onPlanFactionMerge"><PhArrowsInSimple :size="11" weight="bold" />{{ mergingFactions ? '分析中…' : 'AI 整合' }}</button><button class="yh-btn yh-btn-sm yh-world-add" @click="startAddFaction"><PhPlus :size="11" weight="bold" />新增</button></span></h3>
+<h3 class="yh-sec-title">组织<span>{{ factionEntries.length }} 个</span><span class="yh-sec-tools"><button v-if="!见闻模式 && factionEntries.length >= 2" class="yh-btn yh-btn-sm" :disabled="mergingFactions" title="用 AI 合并同阵营下属部门（先预览再确认）" @click="onPlanFactionMerge"><PhArrowsInSimple :size="11" weight="bold" />{{ mergingFactions ? '分析中…' : 'AI 整合' }}</button><button class="yh-btn yh-btn-sm yh-world-add" @click="startAddFaction"><PhPlus :size="11" weight="bold" />新增</button></span></h3>
 <div v-if="mergePlan" class="yh-merge-box">
-<div class="yh-merge-head"><strong>AI 整合建议（已选 {{ selectedMergeItems.length }} 组，可释放 {{ freedMergeSlots }} 个槽位）</strong><p v-if="mergePlan.说明" class="yh-merge-summary">{{ mergePlan.说明 }}</p></div>
+<div class="yh-merge-head"><strong>AI 整合建议（已选 {{ selectedMergeItems.length }} 组，合并后减少 {{ freedMergeSlots }} 个组织条目）</strong><p v-if="mergePlan.说明" class="yh-merge-summary">{{ mergePlan.说明 }}</p></div>
 <ul class="yh-merge-list">
 <li v-for="(item, idx) in mergePlan.项" :key="`${item.目标名}-${idx}`" class="yh-merge-item" :class="{ 'is-unchecked': !item.选中 }">
 <label class="yh-merge-check"><input v-model="item.选中" type="checkbox" /><span class="yh-merge-flow">{{ item.来源.join(' + ') }} <strong>→ {{ item.目标名 }}</strong><span v-if="item.合并后.公开性 === '保密'" class="yh-badge yh-badge-secret">保密</span></span></label>

@@ -349,7 +349,7 @@ export function validateAndNormalize(原载荷: any, oldData: WorldData, 时间�
       if (!安全键名(k) || !对象(item)) continue;
       if (!has.has(k)) {
         const c = 取主城(k);
-        if (c && (cityCnt.get(c) ?? 0) >= 3) { notes.push(`地区「${k}」所属主城「${c}」已有 ${cityCnt.get(c)} 个子片区，跳过细碎里坊建档以留出外部宏观地区槽位`); continue; }
+        if (c && (cityCnt.get(c) ?? 0) >= 3) { notes.push(`地区「${k}」所属主城「${c}」已有 ${cityCnt.get(c)} 个子片区，跳过细碎里坊建档`); continue; }
         if (c) cityCnt.set(c, (cityCnt.get(c) ?? 0) + 1);
       }
       fRegions[k] = item;
